@@ -316,19 +316,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     SerialPortWrite((UINT8 *)Text, Len);
   }
   /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4
-     (or fall back to WP81 virtual ESP) while keeping PyUSB active via timer
-     until ExitBootServices. */
+     while keeping PyUSB active via timer until ExitBootServices.
+     If not found, stay in the DXE PyUSB loop (do not fall back to WP81 BDS). */
   if (!EFI_ERROR(Status) && mPublished) {
     EFI_STATUS BootStatus = J250fExt4PrepareWin81Boot();
     Len=AsciiSPrint(Text,sizeof(Text),
       "Win8.1 RT Recovery BDS preparation: %r\r\n",BootStatus);
     SerialPortWrite((UINT8*)Text,Len);
-    if (EFI_ERROR(BootStatus)) {
-      BootStatus = J250fWpPrepareBds();
-      Len=AsciiSPrint(Text,sizeof(Text),
-        "WP81 EFI-only BDS preparation: %r\r\n",BootStatus);
-      SerialPortWrite((UINT8*)Text,Len);
-    }
     if (!EFI_ERROR(BootStatus)) {
       J250fPyUsbSetFlags(0x3U);
       return EFI_SUCCESS;
