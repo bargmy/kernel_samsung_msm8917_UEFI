@@ -272,6 +272,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     UsbStatus = J250fUsbGadgetStart(J250fPyUsbIn);
     if (!EFI_ERROR(UsbStatus)) {
       J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
+      if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
+                                      TPL_CALLBACK, UsbTimerCallback,
+                                      NULL, &mUsbTimerEvent))) {
+        (VOID)gBS->SetTimer(mUsbTimerEvent, TimerPeriodic, 10000);
+      }
+      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
+                               UsbExitBootServicesCallback, NULL,
+                               &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
     }
     Len=AsciiSPrint(Text,sizeof(Text),"PYUSB SUPER start: %r\r\n",UsbStatus);
     SerialPortWrite((UINT8*)Text,Len);
@@ -305,14 +313,6 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     }
     if (!EFI_ERROR(BootStatus)) {
       J250fPyUsbSetFlags(0x3U);
-      if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
-                                      TPL_CALLBACK, UsbTimerCallback,
-                                      NULL, &mUsbTimerEvent))) {
-        (VOID)gBS->SetTimer(mUsbTimerEvent, TimerPeriodic, 10000);
-      }
-      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
-                               UsbExitBootServicesCallback, NULL,
-                               &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
       return EFI_SUCCESS;
     }
     J250fPyUsbSetFlags(0x1U);
