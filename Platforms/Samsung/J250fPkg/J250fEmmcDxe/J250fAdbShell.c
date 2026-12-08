@@ -38,6 +38,7 @@ extern UINTN EFIAPI J250fGopRepairCommand(CHAR8 *Out, UINTN Cap);
 extern UINTN EFIAPI J250fDeepDebugCommand(CONST CHAR8 *Args, CHAR8 *Out, UINTN Cap);
 extern BOOLEAN EFIAPI J250fWpCommand(CONST CHAR8 *Cmd, CHAR8 *Out, UINTN Cap, UINTN *Used);
 extern BOOLEAN EFIAPI J250fExt4Command(CONST CHAR8 *Cmd, CHAR8 *Out, UINTN Cap, UINTN *Used);
+extern BOOLEAN EFIAPI J250fFsBootCommand(CONST CHAR8 *Cmd, CHAR8 *Out, UINTN Cap, UINTN *Used);
 STATIC BOOLEAN Eq(CONST CHAR8 *A, CONST CHAR8 *B) {
   return AsciiStrCmp(A, B) == 0;
 }
@@ -181,6 +182,7 @@ STATIC size_t Execute(void *Ctx, const char *Cmd, char *Out, size_t Cap) {
   { UINTN Used;
     if(J250fEmmcDebugCommand(Cmd,Out,Cap,&Used))return Used;
     if(J250fExt4Command(Cmd,Out,Cap,&Used))return Used;
+    if(J250fFsBootCommand(Cmd,Out,Cap,&Used))return Used;
     if(J250fWpCommand(Cmd,Out,Cap,&Used))return Used;
   }
   if (Eq(Cmd, "emmc status") || Eq(Cmd, "emmc registers") ||

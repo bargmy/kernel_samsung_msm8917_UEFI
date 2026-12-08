@@ -150,6 +150,85 @@ Done:
   return TRUE;
 }
 
+BOOLEAN EFIAPI J250fFsBootCommand(CONST CHAR8 *Cmd, CHAR8 *Out,
+                                  UINTN Cap, UINTN *Used) {
+  EFI_STATUS Status;
+  EFI_HANDLE *Handles = NULL;
+  UINTN Count = 0, I;
+  CHAR16 Path16[256];
+  if (!Out || !Cap || !Used) return FALSE;
+  if (AsciiStrCmp(Cmd, "fs") == 0) {
+    Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                     NULL, &Count, &Handles);
+    if (EFI_ERROR(Status)) {
+      *Used = AsciiSPrint(Out, Cap, "fs: LocateHandleBuffer=%r\r\n", Status);
+      return TRUE;
+    }
+    *Used = AsciiSPrint(Out, Cap, "SimpleFileSystem handles: %u\r\n", (UINT32)Count);
+    for (I = 0; I < Count && *Used + 64 < Cap; I++) {
+      *Used += AsciiSPrint(Out + *Used, Cap - *Used, "  [%u] handle=%p\r\n",
+                           (UINT32)I, Handles[I]);
+    }
+    gBS->FreePool(Handles);
+    return TRUE;
+  }
+  if (!Prefix(Cmd, "boot ")) return FALSE;
+  {
+    CONST CHAR8 *Arg = Cmd + 5;
+    UINTN N = 0;
+    while (Arg[N] && N < 255) {
+      Path16[N] = (CHAR16)(UINT8)Arg[N];
+      N++;
+    }
+    Path16[N] = 0;
+  }
+  Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                   NULL, &Count, &Handles);
+  if (EFI_ERROR(Status) || Count == 0) {
+    *Used = AsciiSPrint(Out, Cap, "boot: no SimpleFileSystem (%r)\r\n", Status);
+    return TRUE;
+  }
+  *Used = 0;
+  for (I = 0; I < Count; I++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+    EFI_FILE_PROTOCOL *Root = NULL, *File = NULL;
+    EFI_DEVICE_PATH_PROTOCOL *Dp = NULL;
+    EFI_HANDLE Img = NULL;
+    if (EFI_ERROR(gBS->HandleProtocol(Handles[I], &gEfiSimpleFileSystemProtocolGuid,
+                                    (VOID **)&Fs)) || Fs == NULL)
+      continue;
+    if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
+      continue;
+    Status = Root->Open(Root, &File, Path16, EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(Status) || File == NULL) {
+      Root->Close(Root);
+      continue;
+    }
+    File->Close(File);
+    Root->Close(Root);
+    Dp = FileDevicePath(Handles[I], Path16);
+    if (Dp == NULL) {
+      *Used += AsciiSPrint(Out + *Used, Cap - *Used, "[%u] FileDevicePath failed\r\n", (UINT32)I);
+      continue;
+    }
+    Status = gBS->LoadImage(FALSE, gImageHandle, Dp, NULL, 0, &Img);
+    gBS->FreePool(Dp);
+    *Used += AsciiSPrint(Out + *Used, Cap - *Used, "[%u] LoadImage=%r img=%p\r\n",
+                         (UINT32)I, Status, Img);
+    if (!EFI_ERROR(Status) && Img != NULL) {
+      Status = gBS->StartImage(Img, NULL, NULL);
+      *Used += AsciiSPrint(Out + *Used, Cap - *Used, "[%u] StartImage=%r\r\n",
+                           (UINT32)I, Status);
+    }
+    break;
+  }
+  if (*Used == 0) {
+    *Used = AsciiSPrint(Out, Cap, "boot: file not found on %u volumes\r\n", (UINT32)Count);
+  }
+  gBS->FreePool(Handles);
+  return TRUE;
+}
+
 STATIC EFI_GUID mWin81ReadyGuid = {
   0xd7f18d20, 0x49b1, 0x4e41, {0x8d,0x1a,0x91,0x46,0x6c,0x7e,0x37,0xa2}
 };
