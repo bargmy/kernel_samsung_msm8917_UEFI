@@ -18,12 +18,14 @@ STATIC EFI_HANDLE_PROTOCOL mHandleProto;
 STATIC EFI_WAIT_FOR_EVENT mWaitEvent;
 STATIC EFI_ALLOCATE_PAGES mAllocPages;
 STATIC EFI_STALL mStall;
+STATIC EFI_TEXT_STRING mOutStr;
 STATIC UINT32 mMemMapCalls;
 STATIC UINT32 mLocateCalls;
 STATIC UINT32 mHandleCalls;
 STATIC UINT32 mWaitCalls;
 STATIC UINT32 mAllocCalls;
 STATIC UINT32 mStallCalls;
+STATIC UINT32 mOutCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -210,6 +212,18 @@ STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
   return mStall(Microseconds);
 }
 
+STATIC EFI_STATUS EFIAPI TraceOutStr(
+  IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN CHAR16 *String) {
+  if (mInstalled && mReadySeen && mMemMapCalls >= 6 && !mLogging && mOutCalls < 4) {
+    mLogging = TRUE;
+    mOutCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] ConOut #%u: %S\r\n",
+                    mOutCalls, String ? String : L"(null)");
+    mLogging = FALSE;
+  }
+  return mOutStr(This, String);
+}
+
 STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
   Header->CRC32 = 0;
   return gBS->CalculateCrc32(Header, Header->HeaderSize, &Header->CRC32);
@@ -234,6 +248,10 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mWaitEvent = gBS->WaitForEvent; mWaitCalls = 0;
   mAllocPages = gBS->AllocatePages; mAllocCalls = 0;
   mStall = gBS->Stall; mStallCalls = 0;
+  if (gST->ConOut != NULL && gST->ConOut->OutputString != NULL) {
+    mOutStr = gST->ConOut->OutputString; mOutCalls = 0;
+    gST->ConOut->OutputString = TraceOutStr;
+  }
   gBS->LoadImage = TraceLoad; gBS->StartImage = TraceStart;
   gBS->ExitBootServices = TraceExit; gRT->ResetSystem = TraceReset;
   gBS->GetMemoryMap = TraceGetMemMap;
@@ -276,6 +294,9 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->WaitForEvent == TraceWaitEvent) { gBS->WaitForEvent = mWaitEvent; BsChanged = TRUE; }
   if (gBS->AllocatePages == TraceAllocPages) { gBS->AllocatePages = mAllocPages; BsChanged = TRUE; }
   if (gBS->Stall == TraceStall) { gBS->Stall = mStall; BsChanged = TRUE; }
+  if (gST->ConOut != NULL && gST->ConOut->OutputString == TraceOutStr) {
+    gST->ConOut->OutputString = mOutStr;
+  }
   if (gRT->ResetSystem == TraceReset) { gRT->ResetSystem = mReset; RtChanged = TRUE; }
   if (BsChanged) (VOID)Crc(&gBS->Hdr);
   if (RtChanged) (VOID)Crc(&gRT->Hdr);

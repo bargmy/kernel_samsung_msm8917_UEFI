@@ -11,6 +11,8 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/PrintLib.h>
+#include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 #define ISO_BLOCK_BYTES 2048U
@@ -26,6 +28,7 @@ STATIC EFI_GUID mIsoPathGuid = {
 
 STATIC EFI_FILE_PROTOCOL *mIsoFile = NULL;
 STATIC EFI_HANDLE mIsoHandle = NULL;
+STATIC UINT32 mIsoReadTrace = 0;
 STATIC EFI_BLOCK_IO_MEDIA mIsoMedia;
 STATIC ISO_DEVICE_PATH mIsoPath = {
   {
@@ -63,6 +66,13 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
   if (EFI_ERROR(Status)) return Status;
   ReadSize = BufferSize;
   Status = mIsoFile->Read(mIsoFile, &ReadSize, Buffer);
+  if (mIsoReadTrace < 6) {
+    CHAR8 Msg[96];
+    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read LBA=%Lu bytes=%u -> %r\r\n",
+                            (UINT64)Lba, (UINT32)BufferSize, Status);
+    SerialPortWrite((UINT8 *)Msg, Len);
+    mIsoReadTrace++;
+  }
   if (EFI_ERROR(Status)) return Status;
   if (ReadSize < BufferSize) {
     ZeroMem((UINT8 *)Buffer + ReadSize, BufferSize - ReadSize);
