@@ -330,6 +330,35 @@ J250fBlt(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
   return EFI_SUCCESS;
 }
 
+STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  UINTN Total, I;
+  UINT8 *Src, *Dst;
+  (VOID)Event;
+  (VOID)Context;
+  if (mShadowBgrx == NULL || mPixels == NULL || mBytesPerPixel != 3) return;
+  Total = mStride * mHeight;
+  Src = mShadowBgrx;
+  Dst = mPixels;
+  for (I = 0; I < Total; ++I) {
+    Dst[0] = Src[2]; /* R */
+    Dst[1] = Src[1]; /* G */
+    Dst[2] = Src[0]; /* B */
+    Src += 4;
+    Dst += 3;
+  }
+  WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
+}
+
+STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  (VOID)Event;
+  (VOID)Context;
+  if (mShadowTimer != NULL) {
+    (VOID)gBS->SetTimer(mShadowTimer, TimerCancel, 0);
+    (VOID)gBS->CloseEvent(mShadowTimer);
+    mShadowTimer = NULL;
+  }
+}
+
 EFI_STATUS EFIAPI
 J250fGopPublish(IN EFI_HANDLE ImageHandle,
                  IN EFI_SYSTEM_TABLE *SystemTable,
@@ -404,35 +433,6 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   mInfo.HorizontalResolution = (UINT32)mWidth;
   mInfo.VerticalResolution = (UINT32)mHeight;
   mInfo.PixelsPerScanLine = (UINT32)mStride;
-
-STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  UINTN Total, I;
-  UINT8 *Src, *Dst;
-  (VOID)Event;
-  (VOID)Context;
-  if (mShadowBgrx == NULL || mPixels == NULL || mBytesPerPixel != 3) return;
-  Total = mStride * mHeight;
-  Src = mShadowBgrx;
-  Dst = mPixels;
-  for (I = 0; I < Total; ++I) {
-    Dst[0] = Src[2]; /* R */
-    Dst[1] = Src[1]; /* G */
-    Dst[2] = Src[0]; /* B */
-    Src += 4;
-    Dst += 3;
-  }
-  WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
-}
-
-STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  (VOID)Event;
-  (VOID)Context;
-  if (mShadowTimer != NULL) {
-    (VOID)gBS->SetTimer(mShadowTimer, TimerCancel, 0);
-    (VOID)gBS->CloseEvent(mShadowTimer);
-    mShadowTimer = NULL;
-  }
-}
 
   if (Bpp == 24) {
     EFI_PHYSICAL_ADDRESS BgrxRam = 0;
