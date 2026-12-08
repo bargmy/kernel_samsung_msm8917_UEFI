@@ -19,6 +19,8 @@ STATIC EFI_WAIT_FOR_EVENT mWaitEvent;
 STATIC EFI_ALLOCATE_PAGES mAllocPages;
 STATIC EFI_STALL mStall;
 STATIC EFI_TEXT_STRING mOutStr;
+STATIC EFI_OPEN_PROTOCOL mOpenProto;
+STATIC EFI_LOCATE_HANDLE_BUFFER mLocBuf;
 STATIC UINT32 mMemMapCalls;
 STATIC UINT32 mLocateCalls;
 STATIC UINT32 mHandleCalls;
@@ -26,6 +28,8 @@ STATIC UINT32 mWaitCalls;
 STATIC UINT32 mAllocCalls;
 STATIC UINT32 mStallCalls;
 STATIC UINT32 mOutCalls;
+STATIC UINT32 mOpenCalls;
+STATIC UINT32 mLocBufCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -202,7 +206,7 @@ STATIC EFI_STATUS EFIAPI TraceAllocPages(
 }
 
 STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mStallCalls < 4) {
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mStallCalls < 8) {
     mLogging = TRUE;
     mStallCalls++;
     HANDOFF_MESSAGE("[WP81 HANDOFF] Stall #%u us=%u\r\n",
@@ -210,6 +214,35 @@ STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
     mLogging = FALSE;
   }
   return mStall(Microseconds);
+}
+
+STATIC EFI_STATUS EFIAPI TraceOpenProto(
+  IN EFI_HANDLE Handle, IN EFI_GUID *Protocol, OUT VOID **Interface OPTIONAL,
+  IN EFI_HANDLE AgentHandle, IN EFI_HANDLE ControllerHandle, IN UINT32 Attributes) {
+  EFI_STATUS Status = mOpenProto(Handle, Protocol, Interface,
+                                 AgentHandle, ControllerHandle, Attributes);
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 12) {
+    mLogging = TRUE;
+    mOpenCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
+                    mOpenCalls, Protocol, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceLocBuf(
+  IN EFI_LOCATE_SEARCH_TYPE SearchType, IN EFI_GUID *Protocol OPTIONAL,
+  IN VOID *SearchKey OPTIONAL, IN OUT UINTN *NoHandles, OUT EFI_HANDLE **Buffer) {
+  EFI_STATUS Status = mLocBuf(SearchType, Protocol, SearchKey, NoHandles, Buffer);
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mLocBufCalls < 8) {
+    mLogging = TRUE;
+    mLocBufCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] LocBuf #%u %g n=%u -> %r\r\n",
+                    mLocBufCalls, Protocol, NoHandles ? (UINT32)*NoHandles : 0U, Status);
+    mLogging = FALSE;
+  }
+  return Status;
 }
 
 STATIC EFI_STATUS EFIAPI TraceOutStr(
@@ -248,6 +281,8 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mWaitEvent = gBS->WaitForEvent; mWaitCalls = 0;
   mAllocPages = gBS->AllocatePages; mAllocCalls = 0;
   mStall = gBS->Stall; mStallCalls = 0;
+  mOpenProto = gBS->OpenProtocol; mOpenCalls = 0;
+  mLocBuf = gBS->LocateHandleBuffer; mLocBufCalls = 0;
   if (gST->ConOut != NULL && gST->ConOut->OutputString != NULL) {
     mOutStr = gST->ConOut->OutputString; mOutCalls = 0;
     gST->ConOut->OutputString = TraceOutStr;
@@ -260,6 +295,8 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   gBS->WaitForEvent = TraceWaitEvent;
   gBS->AllocatePages = TraceAllocPages;
   gBS->Stall = TraceStall;
+  gBS->OpenProtocol = TraceOpenProto;
+  gBS->LocateHandleBuffer = TraceLocBuf;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
@@ -271,6 +308,8 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     gBS->WaitForEvent = mWaitEvent;
     gBS->AllocatePages = mAllocPages;
     gBS->Stall = mStall;
+    gBS->OpenProtocol = mOpenProto;
+    gBS->LocateHandleBuffer = mLocBuf;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -294,6 +333,8 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->WaitForEvent == TraceWaitEvent) { gBS->WaitForEvent = mWaitEvent; BsChanged = TRUE; }
   if (gBS->AllocatePages == TraceAllocPages) { gBS->AllocatePages = mAllocPages; BsChanged = TRUE; }
   if (gBS->Stall == TraceStall) { gBS->Stall = mStall; BsChanged = TRUE; }
+  if (gBS->OpenProtocol == TraceOpenProto) { gBS->OpenProtocol = mOpenProto; BsChanged = TRUE; }
+  if (gBS->LocateHandleBuffer == TraceLocBuf) { gBS->LocateHandleBuffer = mLocBuf; BsChanged = TRUE; }
   if (gST->ConOut != NULL && gST->ConOut->OutputString == TraceOutStr) {
     gST->ConOut->OutputString = mOutStr;
   }

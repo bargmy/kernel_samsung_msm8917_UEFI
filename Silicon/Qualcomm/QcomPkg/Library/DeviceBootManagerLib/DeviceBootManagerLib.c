@@ -1102,62 +1102,23 @@ DeviceBootManagerAfterConsole (
                 EFI_DEVICE_PATH_PROTOCOL *Dp;
                 EFI_HANDLE Img = NULL;
                 EFI_STATUS LoadSt, StartSt = EFI_NOT_STARTED;
-                VOID *BootmgrBuf = NULL;
-                UINTN BootmgrSize = 0;
                 File->Close(File);
                 Root->Close(Root);
 
-                /* Prefer launching bootmgr.efi directly (skipping cdboot.efi)
-                   with DeviceHandle set to the El Torito ESP on win81rt.iso. */
-                if (J == 0) {
-                  UINTN K;
-                  for (K = 0; K < FsCount && BootmgrBuf == NULL; K++) {
-                    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Bfs = NULL;
-                    EFI_FILE_PROTOCOL *BRoot = NULL, *BFile = NULL;
-                    if (EFI_ERROR(gBS->HandleProtocol(FsHandles[K],
-                                    &gEfiSimpleFileSystemProtocolGuid,
-                                    (VOID **)&Bfs)) || Bfs == NULL)
-                      continue;
-                    if (EFI_ERROR(Bfs->OpenVolume(Bfs, &BRoot)) || BRoot == NULL)
-                      continue;
-                    if (!EFI_ERROR(BRoot->Open(BRoot, &BFile,
-                                              L"\\media\\0\\win81rt_recovery\\bootmgr.efi",
-                                              EFI_FILE_MODE_READ, 0)) && BFile != NULL) {
-                      BootmgrSize = 759656;
-                      BootmgrBuf = AllocatePool(BootmgrSize);
-                      if (BootmgrBuf != NULL) {
-                        UINTN ReadSz = BootmgrSize;
-                        if (EFI_ERROR(BFile->Read(BFile, &ReadSz, BootmgrBuf)) ||
-                            ReadSz != BootmgrSize) {
-                          FreePool(BootmgrBuf);
-                          BootmgrBuf = NULL;
-                          BootmgrSize = 0;
-                        }
-                      }
-                      BFile->Close(BFile);
-                    }
-                    BRoot->Close(BRoot);
-                  }
-                }
-
-                Dp = FileDevicePath(FsHandles[I],
-                       BootmgrBuf != NULL ? L"\\bootmgr.efi" : (CHAR16 *)Win81Paths[J]);
+                Dp = FileDevicePath(FsHandles[I], (CHAR16 *)Win81Paths[J]);
                 if (Dp != NULL) {
                   mWin81Attempted = TRUE;
                   mWin81FsHandle = FsHandles[I];
                   StrnCpyS(mWin81FoundPath, sizeof(mWin81FoundPath)/sizeof(CHAR16),
-                           BootmgrBuf != NULL ? L"\\bootmgr.efi" : Win81Paths[J],
+                           Win81Paths[J],
                            (sizeof(mWin81FoundPath)/sizeof(CHAR16)) - 1);
                   if (gST != NULL && gST->ConOut != NULL) {
                     (VOID)gST->ConOut->ClearScreen(gST->ConOut);
-                    Print(L"[WIN81] FS=%p Path=%s (direct=%u)\r\n",
-                          mWin81FsHandle, mWin81FoundPath, BootmgrBuf != NULL ? 1 : 0);
+                    Print(L"[WIN81] FS=%p Path=%s\r\n",
+                          mWin81FsHandle, mWin81FoundPath);
                   }
                   LoadSt = gBS->LoadImage(FALSE, gImageHandle, Dp,
-                                          BootmgrBuf, BootmgrSize, &Img);
-                  if (BootmgrBuf != NULL) {
-                    FreePool(BootmgrBuf);
-                  }
+                                          NULL, 0, &Img);
                   mWin81LoadStatus = LoadSt;
                   WIN81_RAMLOG("[WIN81] LoadImage=%r path=%S\r\n", LoadSt, mWin81FoundPath);
                   J250fRamLogMarker(3, !EFI_ERROR(LoadSt));
