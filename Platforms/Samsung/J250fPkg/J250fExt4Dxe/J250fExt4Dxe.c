@@ -120,9 +120,10 @@ STATIC EFI_STATUS EFIAPI FileOpen (EFI_FILE_PROTOCOL *This,
   if (V->Signature != EXT4_SIGNATURE) return EFI_INVALID_PARAMETER;
   P = Path;
   if (*P == L'\\' || *P == L'/') {
-    Status = Ext4LoadInode(V, 2, &Current);
+    UINT32 RootId = FindWin81RootInode(V);
+    Status = Ext4LoadInode(V, RootId, &Current);
     if (EFI_ERROR(Status)) return Status;
-    Id = 2;
+    Id = RootId;
   } else {
     Current = Base->Node;
     Id = Current.Number;
