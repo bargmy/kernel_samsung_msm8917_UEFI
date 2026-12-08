@@ -1,0 +1,30 @@
+## @file
+#  Minimal MSM8917 ACPI table installer for J250F.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+[Defines]
+  INF_VERSION                    = 0x00010017
+  BASE_NAME                      = J250fAcpiDxe
+  FILE_GUID                      = 8b7c6d5e-4f3a-4210-9876-543210fedcba
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = J250fAcpiEntry
+
+[Sources]
+  J250fAcpiDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiAcpiTableProtocolGuid      ## CONSUMES
+
+[Depex]
+  gEfiAcpiTableProtocolGuid

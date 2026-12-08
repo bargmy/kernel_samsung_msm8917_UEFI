@@ -395,9 +395,20 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   mInfo.PixelsPerScanLine = (UINT32)mStride;
 
   if (Bpp == 24) {
-    mInfo.PixelFormat = PixelBltOnly;
-    mMode.FrameBufferBase = 0;
-    mMode.FrameBufferSize = 0;
+    EFI_PHYSICAL_ADDRESS BgrxRam = 0;
+    UINTN BgrxBytes = mStride * mHeight * 4;
+    if (!EFI_ERROR(gBS->AllocatePages(AllocateAnyAddress, EfiReservedMemoryType,
+                                      EFI_SIZE_TO_PAGES(BgrxBytes), &BgrxRam)) &&
+        BgrxRam != 0) {
+      ZeroMem((VOID *)(UINTN)BgrxRam, BgrxBytes);
+      mInfo.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+      mMode.FrameBufferBase = BgrxRam;
+      mMode.FrameBufferSize = BgrxBytes;
+    } else {
+      mInfo.PixelFormat = PixelBltOnly;
+      mMode.FrameBufferBase = 0;
+      mMode.FrameBufferSize = 0;
+    }
   } else {
     mInfo.PixelFormat = mNativeBgrx
       ? PixelBlueGreenRedReserved8BitPerColor
