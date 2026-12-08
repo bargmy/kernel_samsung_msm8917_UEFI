@@ -1197,6 +1197,7 @@ DeviceBootManagerAfterConsole (
                   if (gST != NULL && gST->ConOut != NULL) {
                     Print(L"\r\n[WIN81] %s Load=%r Start=%r\r\n",
                           mWin81FoundPath, LoadSt, StartSt);
+                    gBS->Stall(5000000);
                   }
                 }
                 gBS->FreePool(FsHandles);
