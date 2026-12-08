@@ -12,6 +12,8 @@ STATIC EFI_IMAGE_LOAD mLoad;
 STATIC EFI_IMAGE_START mStart;
 STATIC EFI_EXIT_BOOT_SERVICES mExit;
 STATIC EFI_RESET_SYSTEM mReset;
+STATIC EFI_GET_MEMORY_MAP mGetMemMap;
+STATIC UINT32 mMemMapCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -117,6 +119,24 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
   mReset(Type, Status, Bytes, Data);
 }
 
+STATIC EFI_STATUS EFIAPI TraceGetMemMap(
+  IN OUT UINTN *MemoryMapSize,
+  IN OUT EFI_MEMORY_DESCRIPTOR *MemoryMap,
+  OUT UINTN *MapKey,
+  OUT UINTN *DescriptorSize,
+  OUT UINT32 *DescriptorVersion) {
+  EFI_STATUS Status = mGetMemMap(MemoryMapSize, MemoryMap, MapKey,
+                                 DescriptorSize, DescriptorVersion);
+  if (mInstalled && mReadySeen && !mLogging && mMemMapCalls < 3) {
+    mLogging = TRUE;
+    mMemMapCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] GetMemoryMap #%u status=%r size=%u\r\n",
+                    mMemMapCalls, Status, MemoryMapSize ? (UINT32)*MemoryMapSize : 0U);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
 STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
   Header->CRC32 = 0;
   return gBS->CalculateCrc32(Header, Header->HeaderSize, &Header->CRC32);
@@ -135,13 +155,16 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   BsCrc = gBS->Hdr.CRC32; RtCrc = gRT->Hdr.CRC32;
   mLoad = gBS->LoadImage; mStart = gBS->StartImage;
   mExit = gBS->ExitBootServices; mReset = gRT->ResetSystem;
+  mGetMemMap = gBS->GetMemoryMap; mMemMapCalls = 0;
   gBS->LoadImage = TraceLoad; gBS->StartImage = TraceStart;
   gBS->ExitBootServices = TraceExit; gRT->ResetSystem = TraceReset;
+  gBS->GetMemoryMap = TraceGetMemMap;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
     gBS->LoadImage = mLoad; gBS->StartImage = mStart;
     gBS->ExitBootServices = mExit; gRT->ResetSystem = mReset;
+    gBS->GetMemoryMap = mGetMemMap;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -159,6 +182,7 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->LoadImage == TraceLoad) { gBS->LoadImage = mLoad; BsChanged = TRUE; }
   if (gBS->StartImage == TraceStart) { gBS->StartImage = mStart; BsChanged = TRUE; }
   if (gBS->ExitBootServices == TraceExit) { gBS->ExitBootServices = mExit; BsChanged = TRUE; }
+  if (gBS->GetMemoryMap == TraceGetMemMap) { gBS->GetMemoryMap = mGetMemMap; BsChanged = TRUE; }
   if (gRT->ResetSystem == TraceReset) { gRT->ResetSystem = mReset; RtChanged = TRUE; }
   if (BsChanged) (VOID)Crc(&gBS->Hdr);
   if (RtChanged) (VOID)Crc(&gRT->Hdr);

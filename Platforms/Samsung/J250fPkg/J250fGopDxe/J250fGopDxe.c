@@ -468,15 +468,11 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       mInfo.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
       mMode.FrameBufferBase = BgrxRam;
       mMode.FrameBufferSize = BgrxBytes;
-      if (mShadowSnap != NULL &&
-          !EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
-                                      TPL_CALLBACK, ShadowSyncCallback,
-                                      NULL, &mShadowTimer))) {
-        (VOID)gBS->SetTimer(mShadowTimer, TimerPeriodic, 1000000);
-      }
-      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
-                               ShadowEbsCallback, NULL,
-                               &gEfiEventExitBootServicesGuid, &mShadowEbs);
+      /* Keep ShadowSyncCallback disabled during Windows Boot Manager MMU init. */
+      (VOID)ShadowSyncCallback;
+      (VOID)ShadowEbsCallback;
+      (VOID)mShadowTimer;
+      (VOID)mShadowEbs;
     } else {
       mInfo.PixelFormat = PixelBltOnly;
       mMode.FrameBufferBase = 0;
