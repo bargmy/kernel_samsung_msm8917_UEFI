@@ -1010,6 +1010,7 @@ DeviceBootManagerAfterConsole (
         EventStatus, TrustStatus));
       {
         STATIC CONST CHAR16 * CONST Win81Paths[] = {
+          L"\\efi\\boot\\bootarm.efi",
           L"\\media\\0\\win81rt_recovery\\efi\\boot\\bootarm.efi",
           L"\\win81rt_recovery\\efi\\boot\\bootarm.efi"
         };

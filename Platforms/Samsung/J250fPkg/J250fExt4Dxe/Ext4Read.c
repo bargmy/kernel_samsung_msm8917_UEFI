@@ -333,19 +333,33 @@ EFI_STATUS Ext4DirNext (EXT4_VOLUME *V, CONST EXT4_NODE *Dir,
   return EFI_NOT_FOUND;
 }
 
+STATIC CHAR16 AsciiLower16 (CHAR16 Ch) {
+  return (Ch >= L'A' && Ch <= L'Z') ? (CHAR16)(Ch + (L'a' - L'A')) : Ch;
+}
+
 EFI_STATUS Ext4Lookup (EXT4_VOLUME *V, CONST EXT4_NODE *Dir,
                        CONST CHAR16 *Name, UINT32 *Number) {
   UINT8 Cache[EXT4_MAX_BLOCK];
   UINT64 Position = 0, Cached = MAX_UINT64;
   CHAR16 Found[EXT4_NAME_MAX + 1];
   EFI_STATUS Status;
+  UINT32 CiInode = 0;
+  BOOLEAN CiFound = FALSE;
   if (!Name || !Number) return EFI_INVALID_PARAMETER;
   for (;;) {
     UINTN I;
     UINT32 Inode;
     Status = Ext4DirNext(V, Dir, &Position, &Cached, Cache, &Inode, Found);
-    if (EFI_ERROR(Status)) return Status;
+    if (EFI_ERROR(Status)) {
+      if (CiFound) { *Number = CiInode; return EFI_SUCCESS; }
+      return Status;
+    }
     for (I = 0; Found[I] && Name[I] && Found[I] == Name[I]; I++) {}
     if (!Found[I] && !Name[I]) { *Number = Inode; return EFI_SUCCESS; }
+    if (!CiFound) {
+      for (I = 0; Found[I] && Name[I] &&
+                  AsciiLower16(Found[I]) == AsciiLower16(Name[I]); I++) {}
+      if (!Found[I] && !Name[I]) { CiInode = Inode; CiFound = TRUE; }
+    }
   }
 }
