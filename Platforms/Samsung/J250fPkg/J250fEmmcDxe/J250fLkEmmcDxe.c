@@ -271,9 +271,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     J250fPyUsbInit(ImageHandle, 0);
     UsbStatus = J250fUsbGadgetStart(J250fPyUsbIn);
     if (!EFI_ERROR(UsbStatus)) {
+      UINTN PollIdx;
       J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
+      for (PollIdx = 0; PollIdx < 1500; ++PollIdx) {
+        (VOID)J250fUsbGadgetPoll();
+        gBS->Stall(1000);
+      }
       if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
-                                      TPL_CALLBACK, UsbTimerCallback,
+                                      TPL_NOTIFY, UsbTimerCallback,
                                       NULL, &mUsbTimerEvent))) {
         (VOID)gBS->SetTimer(mUsbTimerEvent, TimerPeriodic, 10000);
       }
