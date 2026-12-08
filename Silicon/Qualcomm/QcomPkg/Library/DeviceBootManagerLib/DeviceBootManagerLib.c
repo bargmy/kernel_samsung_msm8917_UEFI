@@ -103,6 +103,12 @@ STATIC CONST UINT8 mWin81BootarmSha256[32] = {
   0x7a,0x07,0x0a,0xed,0x30,0x7b,0x0f,0x61,
   0x53,0xd1,0x12,0x5b,0xf3,0x46,0xb3,0x97
 };
+STATIC CONST UINT8 mWin81BootmgrSha256[32] = {
+  0x05,0x22,0x73,0x10,0x15,0xcd,0x33,0xc1,
+  0x8c,0x5c,0xd3,0x4f,0x43,0x0b,0x13,0x16,
+  0xa7,0x49,0x3c,0x9f,0x09,0x27,0x14,0xf3,
+  0x39,0xac,0xf3,0xf1,0x40,0x62,0x77,0x86
+};
 STATIC EFI_SECURITY2_FILE_AUTHENTICATION mWpOriginalSecurity2Auth;
 STATIC BOOLEAN mWpSecurity2HookInstalled = FALSE;
 STATIC BOOLEAN mWpDonorTrustApplied = FALSE;
@@ -189,6 +195,13 @@ STATIC EFI_STATUS EFIAPI WpExactDonorSecurity2Auth (
     mWpDonorTrustApplied = TRUE;
     DEBUG ((DEBUG_ERROR,
       "[WIN81] ACCEPT exact bootarm.efi sha256, original Security2=%r.\n", Status));
+    return EFI_SUCCESS;
+  }
+  if (FileSize == 759656 &&
+      CompareMem(Digest,mWin81BootmgrSha256,sizeof(Digest)) == 0) {
+    mWpDonorTrustApplied = TRUE;
+    DEBUG ((DEBUG_ERROR,
+      "[WIN81] ACCEPT exact bootmgr.efi sha256, original Security2=%r.\n", Status));
     return EFI_SUCCESS;
   }
   return Status;
@@ -965,6 +978,26 @@ DeviceBootManagerBeforeConsole (
 
   Such as:
 **/
+STATIC EFI_INPUT_READ_KEY mOrigReadKeyStroke = NULL;
+STATIC BOOLEAN mFakeKeySent = FALSE;
+
+STATIC EFI_STATUS EFIAPI Win81AutoReadKeyStroke (
+  IN EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This,
+  OUT EFI_INPUT_KEY                 *Key
+  )
+{
+  if (!mFakeKeySent && Key != NULL) {
+    mFakeKeySent = TRUE;
+    Key->ScanCode = 0;
+    Key->UnicodeChar = L' ';
+    return EFI_SUCCESS;
+  }
+  if (mOrigReadKeyStroke != NULL) {
+    return mOrigReadKeyStroke(This, Key);
+  }
+  return EFI_NOT_READY;
+}
+
 EFI_DEVICE_PATH_PROTOCOL **
 EFIAPI
 DeviceBootManagerAfterConsole (
@@ -1052,7 +1085,19 @@ DeviceBootManagerAfterConsole (
                   mWin81LoadStatus = LoadSt;
                   gBS->FreePool(Dp);
                   if (!EFI_ERROR(LoadSt) && Img != NULL) {
+                    if (gST != NULL && gST->ConIn != NULL &&
+                        gST->ConIn->ReadKeyStroke != NULL &&
+                        mOrigReadKeyStroke == NULL) {
+                      mOrigReadKeyStroke = gST->ConIn->ReadKeyStroke;
+                      mFakeKeySent = FALSE;
+                      gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
+                    }
                     StartSt = gBS->StartImage(Img, NULL, NULL);
+                    if (gST != NULL && gST->ConIn != NULL &&
+                        mOrigReadKeyStroke != NULL) {
+                      gST->ConIn->ReadKeyStroke = mOrigReadKeyStroke;
+                      mOrigReadKeyStroke = NULL;
+                    }
                     mWin81StartStatus = StartSt;
                   }
                   DEBUG ((DEBUG_ERROR,
