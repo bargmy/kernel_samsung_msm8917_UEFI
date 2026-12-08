@@ -7,7 +7,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <PiDxe.h>
-#include <IndustryStandard/Acpi51.h>
+#include <IndustryStandard/Acpi.h>
 #include <Protocol/AcpiTable.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -16,29 +16,134 @@
 
 #pragma pack(1)
 typedef struct {
-  EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER Header;
-  EFI_ACPI_5_1_GIC_STRUCTURE                          Gicc[4];
-  EFI_ACPI_5_1_GIC_DISTRIBUTOR_STRUCTURE              Gicd;
+  EFI_ACPI_DESCRIPTION_HEADER Header;
+  UINT32 FirmwareCtrl;
+  UINT32 Dsdt;
+  UINT8  Reserved0;
+  UINT8  PreferredPmProfile;
+  UINT16 SciInt;
+  UINT32 SmiCmd;
+  UINT8  AcpiEnable;
+  UINT8  AcpiDisable;
+  UINT8  S4BiosReq;
+  UINT8  PstateCnt;
+  UINT32 Pm1aEvtBlk;
+  UINT32 Pm1bEvtBlk;
+  UINT32 Pm1aCntBlk;
+  UINT32 Pm1bCntBlk;
+  UINT32 Pm2CntBlk;
+  UINT32 PmTmrBlk;
+  UINT32 Gpe0Blk;
+  UINT32 Gpe1Blk;
+  UINT8  Pm1EvtLen;
+  UINT8  Pm1CntLen;
+  UINT8  Pm2CntLen;
+  UINT8  PmTmrLen;
+  UINT8  Gpe0BlkLen;
+  UINT8  Gpe1BlkLen;
+  UINT8  Gpe1Base;
+  UINT8  CstCnt;
+  UINT16 PLvl2Lat;
+  UINT16 PLvl3Lat;
+  UINT16 FlushSize;
+  UINT16 FlushStride;
+  UINT8  DutyOffset;
+  UINT8  DutyWidth;
+  UINT8  DayAlrm;
+  UINT8  MonAlrm;
+  UINT8  Century;
+  UINT16 IaPcBootArch;
+  UINT8  Reserved1;
+  UINT32 Flags;
+  UINT8  ResetReg[12];
+  UINT8  ResetValue;
+  UINT16 ArmBootArch;
+  UINT8  MinorVersion;
+  UINT64 XFirmwareCtrl;
+  UINT64 XDsdt;
+  UINT8  XPm1aEvtBlk[12];
+  UINT8  XPm1bEvtBlk[12];
+  UINT8  XPm1aCntBlk[12];
+  UINT8  XPm1bCntBlk[12];
+  UINT8  XPm2CntBlk[12];
+  UINT8  XPmTmrBlk[12];
+  UINT8  XGpe0Blk[12];
+  UINT8  XGpe1Blk[12];
+  UINT8  SleepControlReg[12];
+  UINT8  SleepStatusReg[12];
+} J250F_FADT;
+
+typedef struct {
+  UINT8  Type;
+  UINT8  Length;
+  UINT16 Reserved;
+  UINT32 CpuInterfaceNumber;
+  UINT32 AcpiProcessorUid;
+  UINT32 Flags;
+  UINT32 ParkingProtocolVersion;
+  UINT32 PerformanceInterruptGsiv;
+  UINT64 ParkedAddress;
+  UINT64 PhysicalBaseAddress;
+  UINT64 GicV;
+  UINT64 GicH;
+  UINT32 VgicMaintenanceInterrupt;
+  UINT64 GicRBaseAddress;
+  UINT64 Mpidr;
+} J250F_GICC;
+
+typedef struct {
+  UINT8  Type;
+  UINT8  Length;
+  UINT16 Reserved1;
+  UINT32 GicId;
+  UINT64 PhysicalBaseAddress;
+  UINT32 SystemVectorBase;
+  UINT32 Reserved2;
+} J250F_GICD;
+
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER Header;
+  UINT32                      LocalApicAddress;
+  UINT32                      Flags;
+  J250F_GICC                  Gicc[4];
+  J250F_GICD                  Gicd;
 } J250F_MADT;
+
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER Header;
+  UINT64 CntControlBasePhysicalAddress;
+  UINT32 Reserved;
+  UINT32 SecurePL1TimerGSIV;
+  UINT32 SecurePL1TimerFlags;
+  UINT32 NonSecurePL1TimerGSIV;
+  UINT32 NonSecurePL1TimerFlags;
+  UINT32 VirtualTimerGSIV;
+  UINT32 VirtualTimerFlags;
+  UINT32 NonSecurePL2TimerGSIV;
+  UINT32 NonSecurePL2TimerFlags;
+  UINT64 CntReadBasePhysicalAddress;
+  UINT32 PlatformTimerCount;
+  UINT32 PlatformTimerOffset;
+} J250F_GTDT;
 #pragma pack()
 
-/* Minimal valid DSDT AML: DefinitionBlock("DSDT.aml", "DSDT", 2, "SAMSNG", "J250F   ", 1) { Scope(\_SB) {} } */
+/* Minimal valid DSDT AML: DefinitionBlock(..., "DSDT", 2, ...) { Scope(\_SB_) {} } */
 STATIC CONST UINT8 mMinimalDsdt[] = {
   'D','S','D','T',
-  0x2D, 0x00, 0x00, 0x00, /* Length = 45 */
+  0x2B, 0x00, 0x00, 0x00, /* Length = 43 */
   0x02,                   /* Revision = 2 */
-  0x00,                   /* Checksum (computed by AcpiTableDxe) */
+  0x00,                   /* Checksum */
   'S','A','M','S','N','G',
   'J','2','5','0','F',' ',' ',' ',
-  0x01, 0x00, 0x00, 0x00, /* OEM Revision */
-  'J','2','5','0',        /* Creator ID */
-  0x01, 0x00, 0x00, 0x00, /* Creator Revision */
-  0x10, 0x07, '\\', '_', 'S', 'B', '_', /* Scope(\_SB) {} */
+  0x01, 0x00, 0x00, 0x00,
+  'J','2','5','0',
+  0x01, 0x00, 0x00, 0x00,
+  0x10, 0x06, '\\', '_', 'S', 'B', '_'
 };
 
-STATIC EFI_ACPI_5_1_FIXED_ACPI_DESCRIPTION_TABLE mFadt;
+STATIC J250F_FADT mFadt;
 STATIC J250F_MADT mMadt;
-STATIC EFI_ACPI_5_1_GENERIC_TIMER_DESCRIPTION_TABLE mGtdt;
+STATIC J250F_GTDT mGtdt;
 
 STATIC VOID InitHeader(
   EFI_ACPI_DESCRIPTION_HEADER *H, UINT32 Sig, UINT32 Len, UINT8 Rev)
@@ -67,62 +172,43 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   Status = gBS->LocateProtocol(&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&Acpi);
   if (EFI_ERROR(Status) || Acpi == NULL) return Status;
 
-  /* 1. DSDT */
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mMinimalDsdt, sizeof(mMinimalDsdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] DSDT install: %r\n", Status));
 
-  /* 2. FADT (ACPI 5.1 HW-reduced) */
-  InitHeader(&mFadt.Header,
-             EFI_ACPI_5_1_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE,
-             sizeof(mFadt),
-             EFI_ACPI_5_1_FIXED_ACPI_DESCRIPTION_TABLE_REVISION);
-  mFadt.PreferredPmProfile = EFI_ACPI_5_1_PM_PROFILE_SLATE;
-  mFadt.Flags = EFI_ACPI_5_1_WBINVD |
-                EFI_ACPI_5_1_PWR_BUTTON |
-                EFI_ACPI_5_1_SLP_BUTTON |
-                EFI_ACPI_5_1_HW_REDUCED_ACPI |
-                EFI_ACPI_5_1_LOW_POWER_S0_IDLE_CAPABLE;
-  mFadt.ArmBootArch = EFI_ACPI_5_1_ARM_PSCI_COMPLIANT;
+  InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
+  mFadt.PreferredPmProfile = 8; /* Tablet/Slate */
+  mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | (1U << 20) | (1U << 21);
+  mFadt.ArmBootArch = 0x0001; /* PSCI compliant */
   mFadt.MinorVersion = 1;
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] FADT install: %r\n", Status));
 
-  /* 3. MADT (4x Cortex-A53 GICC + GICD) */
-  InitHeader(&mMadt.Header.Header,
-             EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE,
-             sizeof(mMadt),
-             EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
-  mMadt.Header.LocalApicAddress = 0;
-  mMadt.Header.Flags = 0;
+  InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt), 3);
   for (I = 0; I < 4; I++) {
-    mMadt.Gicc[I].Type = EFI_ACPI_5_1_GIC;
-    mMadt.Gicc[I].Length = sizeof(EFI_ACPI_5_1_GIC_STRUCTURE);
-    mMadt.Gicc[I].CPUInterfaceNumber = I;
+    mMadt.Gicc[I].Type = 0x0B;
+    mMadt.Gicc[I].Length = sizeof(J250F_GICC);
+    mMadt.Gicc[I].CpuInterfaceNumber = I;
     mMadt.Gicc[I].AcpiProcessorUid = I;
-    mMadt.Gicc[I].Flags = EFI_ACPI_5_1_GIC_ENABLED;
+    mMadt.Gicc[I].Flags = 1;
     mMadt.Gicc[I].PhysicalBaseAddress = 0x0B002000ULL;
-    mMadt.Gicc[I].MPIDR = I;
+    mMadt.Gicc[I].Mpidr = I;
   }
-  mMadt.Gicd.Type = EFI_ACPI_5_1_GICD;
-  mMadt.Gicd.Length = sizeof(EFI_ACPI_5_1_GIC_DISTRIBUTOR_STRUCTURE);
+  mMadt.Gicd.Type = 0x0C;
+  mMadt.Gicd.Length = sizeof(J250F_GICD);
   mMadt.Gicd.PhysicalBaseAddress = 0x0B000000ULL;
   Status = Acpi->InstallAcpiTable(Acpi, &mMadt, sizeof(mMadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
 
-  /* 4. GTDT (ARM Generic Timer) */
-  InitHeader(&mGtdt.Header,
-             EFI_ACPI_5_1_GENERIC_TIMER_DESCRIPTION_TABLE_SIGNATURE,
-             sizeof(mGtdt),
-             EFI_ACPI_5_1_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION);
+  InitHeader(&mGtdt.Header, SIGNATURE_32('G','T','D','T'), sizeof(mGtdt), 2);
   mGtdt.CntControlBasePhysicalAddress = 0x0B120000ULL;
   mGtdt.SecurePL1TimerGSIV = 18;
-  mGtdt.SecurePL1TimerFlags = EFI_ACPI_5_1_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY;
+  mGtdt.SecurePL1TimerFlags = 0x02;
   mGtdt.NonSecurePL1TimerGSIV = 19;
-  mGtdt.NonSecurePL1TimerFlags = EFI_ACPI_5_1_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY;
+  mGtdt.NonSecurePL1TimerFlags = 0x02;
   mGtdt.VirtualTimerGSIV = 20;
-  mGtdt.VirtualTimerFlags = EFI_ACPI_5_1_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY;
+  mGtdt.VirtualTimerFlags = 0x02;
   mGtdt.NonSecurePL2TimerGSIV = 17;
-  mGtdt.NonSecurePL2TimerFlags = EFI_ACPI_5_1_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY;
+  mGtdt.NonSecurePL2TimerFlags = 0x02;
   mGtdt.CntReadBasePhysicalAddress = 0x0B121000ULL;
   Status = Acpi->InstallAcpiTable(Acpi, &mGtdt, sizeof(mGtdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] GTDT install: %r\n", Status));
