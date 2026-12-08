@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // PM8917 L8/L5 always-on votes from the J250F revision-04 device tree.
 #include <Uefi.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/PrintLib.h>
@@ -44,6 +45,10 @@ EFI_STATUS EFIAPI J250fPowerEntry (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System)
   #endif
   Length = AsciiSPrint (Text, sizeof (Text), "J250F: opening RPM-SMD power service...\r\n");
   SerialPortWrite ((UINT8 *)Text, Length);
+  (VOID)gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, 0x00060000ULL,
+                             0x00010000ULL, EFI_MEMORY_UC | EFI_MEMORY_XP);
+  (VOID)gDS->SetMemorySpaceAttributes (0x00060000ULL, 0x00010000ULL,
+                                       EFI_MEMORY_UC | EFI_MEMORY_XP);
   S = J250fMapRpmSmem ();
   if (!EFI_ERROR (S)) S = J250fRpmOpen ();
   if (!EFI_ERROR (S)) S = J250fRpmVote (0x306b6c63U, 0, &XoKey, &XoEnable, 1);

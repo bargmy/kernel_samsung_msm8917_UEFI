@@ -16,10 +16,14 @@ STATIC EFI_GET_MEMORY_MAP mGetMemMap;
 STATIC EFI_LOCATE_PROTOCOL mLocateProto;
 STATIC EFI_HANDLE_PROTOCOL mHandleProto;
 STATIC EFI_WAIT_FOR_EVENT mWaitEvent;
+STATIC EFI_ALLOCATE_PAGES mAllocPages;
+STATIC EFI_STALL mStall;
 STATIC UINT32 mMemMapCalls;
 STATIC UINT32 mLocateCalls;
 STATIC UINT32 mHandleCalls;
 STATIC UINT32 mWaitCalls;
+STATIC UINT32 mAllocCalls;
+STATIC UINT32 mStallCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -181,6 +185,31 @@ STATIC EFI_STATUS EFIAPI TraceWaitEvent(
   return mWaitEvent(NumberOfEvents, Event, Index);
 }
 
+STATIC EFI_STATUS EFIAPI TraceAllocPages(
+  IN EFI_ALLOCATE_TYPE Type, IN EFI_MEMORY_TYPE MemoryType,
+  IN UINTN Pages, IN OUT EFI_PHYSICAL_ADDRESS *Memory) {
+  EFI_STATUS Status = mAllocPages(Type, MemoryType, Pages, Memory);
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mAllocCalls < 4) {
+    mLogging = TRUE;
+    mAllocCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] AllocPages #%u type=%u pages=%u -> %r\r\n",
+                    mAllocCalls, (UINT32)Type, (UINT32)Pages, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mStallCalls < 4) {
+    mLogging = TRUE;
+    mStallCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] Stall #%u us=%u\r\n",
+                    mStallCalls, (UINT32)Microseconds);
+    mLogging = FALSE;
+  }
+  return mStall(Microseconds);
+}
+
 STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
   Header->CRC32 = 0;
   return gBS->CalculateCrc32(Header, Header->HeaderSize, &Header->CRC32);
@@ -203,12 +232,16 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mLocateProto = gBS->LocateProtocol; mLocateCalls = 0;
   mHandleProto = gBS->HandleProtocol; mHandleCalls = 0;
   mWaitEvent = gBS->WaitForEvent; mWaitCalls = 0;
+  mAllocPages = gBS->AllocatePages; mAllocCalls = 0;
+  mStall = gBS->Stall; mStallCalls = 0;
   gBS->LoadImage = TraceLoad; gBS->StartImage = TraceStart;
   gBS->ExitBootServices = TraceExit; gRT->ResetSystem = TraceReset;
   gBS->GetMemoryMap = TraceGetMemMap;
   gBS->LocateProtocol = TraceLocateProto;
   gBS->HandleProtocol = TraceHandleProto;
   gBS->WaitForEvent = TraceWaitEvent;
+  gBS->AllocatePages = TraceAllocPages;
+  gBS->Stall = TraceStall;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
@@ -218,6 +251,8 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     gBS->LocateProtocol = mLocateProto;
     gBS->HandleProtocol = mHandleProto;
     gBS->WaitForEvent = mWaitEvent;
+    gBS->AllocatePages = mAllocPages;
+    gBS->Stall = mStall;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -239,6 +274,8 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->LocateProtocol == TraceLocateProto) { gBS->LocateProtocol = mLocateProto; BsChanged = TRUE; }
   if (gBS->HandleProtocol == TraceHandleProto) { gBS->HandleProtocol = mHandleProto; BsChanged = TRUE; }
   if (gBS->WaitForEvent == TraceWaitEvent) { gBS->WaitForEvent = mWaitEvent; BsChanged = TRUE; }
+  if (gBS->AllocatePages == TraceAllocPages) { gBS->AllocatePages = mAllocPages; BsChanged = TRUE; }
+  if (gBS->Stall == TraceStall) { gBS->Stall = mStall; BsChanged = TRUE; }
   if (gRT->ResetSystem == TraceReset) { gRT->ResetSystem = mReset; RtChanged = TRUE; }
   if (BsChanged) (VOID)Crc(&gBS->Hdr);
   if (RtChanged) (VOID)Crc(&gRT->Hdr);
