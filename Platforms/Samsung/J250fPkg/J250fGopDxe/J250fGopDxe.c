@@ -397,7 +397,7 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   if (Bpp == 24) {
     EFI_PHYSICAL_ADDRESS BgrxRam = 0;
     UINTN BgrxBytes = mStride * mHeight * 4;
-    if (!EFI_ERROR(gBS->AllocatePages(AllocateAnyAddress, EfiReservedMemoryType,
+    if (!EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiReservedMemoryType,
                                       EFI_SIZE_TO_PAGES(BgrxBytes), &BgrxRam)) &&
         BgrxRam != 0) {
       ZeroMem((VOID *)(UINTN)BgrxRam, BgrxBytes);
