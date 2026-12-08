@@ -67,6 +67,7 @@ STATIC UINTN                                mBytesPerPixel;
 STATIC UINTN                                mFramebufferBytes;
 STATIC BOOLEAN                              mNativeBgrx = (J250F_GOP_NATIVE_BGRX != 0);
 STATIC UINT8                               *mShadowBgrx = NULL;
+STATIC UINT8                               *mShadowSnap = NULL;
 STATIC EFI_EVENT                            mShadowTimer = NULL;
 STATIC EFI_EVENT                            mShadowEbs = NULL;
 
@@ -130,13 +131,6 @@ PutPixel(UINTN X, UINTN Y, CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
     Dst[0] = P->Red;
     Dst[1] = P->Green;
     Dst[2] = P->Blue;
-    if (mShadowBgrx != NULL) {
-      UINT8 *S = mShadowBgrx + (Y * mStride + X) * 4u;
-      S[0] = P->Blue;
-      S[1] = P->Green;
-      S[2] = P->Red;
-      S[3] = 0;
-    }
   } else {
     if (mNativeBgrx) {
       Dst[0] = P->Blue;
@@ -332,21 +326,33 @@ J250fBlt(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
 
 STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   UINTN Total, I;
-  UINT8 *Src, *Dst;
+  UINT8 *Src, *Snap, *Dst;
+  BOOLEAN Changed = FALSE;
   (VOID)Event;
   (VOID)Context;
-  if (mShadowBgrx == NULL || mPixels == NULL || mBytesPerPixel != 3) return;
+  if (mShadowBgrx == NULL || mShadowSnap == NULL || mPixels == NULL ||
+      mBytesPerPixel != 3) return;
+  /* Only pixels that the OS loader changed in the 32-bit buffer are copied to
+     the panel, so console output drawn straight to the panel is never erased. */
   Total = mStride * mHeight;
   Src = mShadowBgrx;
+  Snap = mShadowSnap;
   Dst = mPixels;
   for (I = 0; I < Total; ++I) {
-    Dst[0] = Src[2]; /* R */
-    Dst[1] = Src[1]; /* G */
-    Dst[2] = Src[0]; /* B */
+    if (Src[0] != Snap[0] || Src[1] != Snap[1] || Src[2] != Snap[2]) {
+      Dst[0] = Src[2]; /* R */
+      Dst[1] = Src[1]; /* G */
+      Dst[2] = Src[0]; /* B */
+      Snap[0] = Src[0];
+      Snap[1] = Src[1];
+      Snap[2] = Src[2];
+      Changed = TRUE;
+    }
     Src += 4;
+    Snap += 4;
     Dst += 3;
   }
-  WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
+  if (Changed) WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
 }
 
 STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
@@ -443,6 +449,7 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       UINTN Total = mStride * mHeight, I;
       UINT8 *Src = mPixels;
       UINT8 *Dst = (UINT8 *)(UINTN)BgrxRam;
+      EFI_PHYSICAL_ADDRESS SnapRam = 0;
       mShadowBgrx = Dst;
       for (I = 0; I < Total; ++I) {
         Dst[0] = Src[2]; /* B */
@@ -452,10 +459,17 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
         Src += 3;
         Dst += 4;
       }
+      if (!EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData,
+                                        EFI_SIZE_TO_PAGES(BgrxBytes), &SnapRam)) &&
+          SnapRam != 0) {
+        mShadowSnap = (UINT8 *)(UINTN)SnapRam;
+        CopyMem(mShadowSnap, mShadowBgrx, BgrxBytes);
+      }
       mInfo.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
       mMode.FrameBufferBase = BgrxRam;
       mMode.FrameBufferSize = BgrxBytes;
-      if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
+      if (mShadowSnap != NULL &&
+          !EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
                                       TPL_CALLBACK, ShadowSyncCallback,
                                       NULL, &mShadowTimer))) {
         (VOID)gBS->SetTimer(mShadowTimer, TimerPeriodic, 1000000);

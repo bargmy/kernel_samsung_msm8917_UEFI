@@ -29,6 +29,9 @@ extern VOID EFIAPI J250fWpInit(EFI_HANDLE Parent);
 extern EFI_STATUS EFIAPI J250fWpPrepareBds(VOID);
 extern EFI_STATUS EFIAPI J250fIsoMount(VOID);
 extern EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot(VOID);
+extern EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID);
+extern VOID EFIAPI J250fHandoffTraceStop(VOID);
+#include <J250fRamLog.h>
 extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
 extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
@@ -62,6 +65,7 @@ STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Cont
     (VOID)gBS->CloseEvent(mUsbTimerEvent);
     mUsbTimerEvent = NULL;
   }
+  J250fHandoffTraceStop();
   J250fUsbGadgetStop();
 }
 
@@ -272,6 +276,10 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       (UINT32)FallbackAttempted, BeforeStatus, InstallStatus, GopStatus, Gop);
     SerialPortWrite((UINT8 *)Text, Len);
   }
+  J250fRamLogInit();
+  J250fRamLogMarker(0, TRUE);
+  Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] DXE entry reached\r\n");
+  J250fRamLogWrite(Text,Len);
   Len=AsciiSPrint(Text,sizeof(Text),"J250F: initializing eMMC (one-bit, 400kHz)...\r\n");
   SerialPortWrite((UINT8*)Text,Len);
   {
@@ -317,6 +325,8 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       "Read-only partition/filesystem connection: %r, ISO mount: %r\r\n",
       Connect, IsoStatus);
     SerialPortWrite((UINT8 *)Text, Len);
+    J250fRamLogWrite(Text, Len);
+    J250fRamLogMarker(1, !EFI_ERROR(IsoStatus));
   }
   /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4.
      Return EFI_SUCCESS when found so DeviceBootManagerAfterConsole signals
@@ -326,7 +336,12 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     Len=AsciiSPrint(Text,sizeof(Text),
       "Win8.1 RT Recovery BDS preparation: %r\r\n",BootStatus);
     SerialPortWrite((UINT8*)Text,Len);
+    J250fRamLogWrite(Text,Len);
+    J250fRamLogMarker(2, !EFI_ERROR(BootStatus));
     if (!EFI_ERROR(BootStatus)) {
+      EFI_STATUS TraceStatus = J250fHandoffTraceInstall();
+      Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] handoff trace install: %r\r\n",TraceStatus);
+      J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
       return EFI_SUCCESS;
     }

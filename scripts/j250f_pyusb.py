@@ -92,6 +92,18 @@ def run_efi(dev, data: bytes) -> int:
     return struct.unpack("<Q", res)[0]
 
 
+RAMLOG_BASE = 0xA7F00000
+RAMLOG_HALF = 0x80000
+
+
+def read_ramlog(dev, base: int):
+    """Return (seq, text) for one half of the RAM crash log, or None."""
+    magic, head, seq, _ = struct.unpack("<4I", mem_read(dev, base, 16))
+    if magic != 0x4A4C4F47 or head == 0 or head > RAMLOG_HALF - 16:
+        return None
+    return seq, mem_read(dev, base + 16, head).decode("utf-8", errors="replace")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--vid", type=lambda x: int(x, 0), default=VID)
@@ -102,6 +114,7 @@ def main() -> None:
     sub.add_parser("info")
     sub.add_parser("reboot")
     sub.add_parser("shell")
+    sub.add_parser("ramlog", help="print RAM crash log of the previous and current boot")
 
     mr = sub.add_parser("mem-read")
     mr.add_argument("addr", type=lambda x: int(x, 0))
@@ -153,6 +166,16 @@ def main() -> None:
     elif a.action == "run-efi":
         status = run_efi(dev, a.efi.read_bytes())
         print(f"EFI_STATUS: 0x{status:016x}")
+    elif a.action == "ramlog":
+        for title, base in (("PREVIOUS BOOT", RAMLOG_BASE + RAMLOG_HALF),
+                            ("CURRENT BOOT", RAMLOG_BASE)):
+            entry = read_ramlog(dev, base)
+            print(f"===== {title} =====")
+            if entry is None:
+                print("(empty)")
+            else:
+                print(f"(sequence {entry[0]})")
+                print(entry[1], end="")
     elif a.action == "reboot":
         ctrl_out(dev, REQ_REBOOT)
         print("Reboot requested.")

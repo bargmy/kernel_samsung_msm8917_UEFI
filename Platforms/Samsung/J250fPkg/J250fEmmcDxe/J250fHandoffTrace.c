@@ -6,6 +6,7 @@
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#include <J250fRamLog.h>
 
 STATIC EFI_IMAGE_LOAD mLoad;
 STATIC EFI_IMAGE_START mStart;
@@ -22,6 +23,7 @@ STATIC EFI_GUID mReadyGuid = {
   CHAR8 Text[256]; \
   UINTN Length = AsciiSPrint(Text, sizeof(Text), __VA_ARGS__); \
   SerialPortWrite((UINT8 *)Text, Length); \
+  J250fRamLogWrite(Text, Length); \
 } while (0)
 
 STATIC BOOLEAN Active(VOID) {

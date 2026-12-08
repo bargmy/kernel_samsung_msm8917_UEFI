@@ -114,6 +114,13 @@ STATIC BOOLEAN mWpSecurity2HookInstalled = FALSE;
 STATIC BOOLEAN mWpDonorTrustApplied = FALSE;
 STATIC EFI_STATUS mWpOriginalSecurityStatus = EFI_NOT_STARTED;
 STATIC BOOLEAN mWin81Attempted = FALSE;
+#include <Library/PrintLib.h>
+#include <J250fRamLog.h>
+#define WIN81_RAMLOG(...) do { \
+  CHAR8 RamT[160]; \
+  UINTN RamL = AsciiSPrint(RamT, sizeof(RamT), __VA_ARGS__); \
+  J250fRamLogWrite(RamT, RamL); \
+} while (0)
 STATIC EFI_STATUS mWin81LoadStatus = EFI_NOT_STARTED;
 STATIC EFI_STATUS mWin81StartStatus = EFI_NOT_STARTED;
 STATIC EFI_HANDLE mWin81FsHandle = NULL;
@@ -171,6 +178,7 @@ STATIC EFI_STATUS EFIAPI WpExactDonorSecurity2Auth (
   VOID *Ready = NULL;
   Status = mWpOriginalSecurity2Auth(This,File,FileBuffer,FileSize,BootPolicy);
   mWpOriginalSecurityStatus = Status;
+  WIN81_RAMLOG("[WIN81] Security2 orig=%r size=%u\r\n", Status, (UINT32)FileSize);
   /* Never override EFI_SECURITY_VIOLATION (including revocation failures).
      This experimental exception addresses ONLY the observed ACCESS_DENIED. */
   if (Status != EFI_ACCESS_DENIED)
@@ -195,6 +203,8 @@ STATIC EFI_STATUS EFIAPI WpExactDonorSecurity2Auth (
     mWpDonorTrustApplied = TRUE;
     DEBUG ((DEBUG_ERROR,
       "[WIN81] ACCEPT exact bootarm.efi sha256, original Security2=%r.\n", Status));
+    WIN81_RAMLOG("[WIN81] ACCEPT bootarm.efi hash\r\n");
+    J250fRamLogMarker(5, TRUE);
     return EFI_SUCCESS;
   }
   if (FileSize == 759656 &&
@@ -202,6 +212,8 @@ STATIC EFI_STATUS EFIAPI WpExactDonorSecurity2Auth (
     mWpDonorTrustApplied = TRUE;
     DEBUG ((DEBUG_ERROR,
       "[WIN81] ACCEPT exact bootmgr.efi sha256, original Security2=%r.\n", Status));
+    WIN81_RAMLOG("[WIN81] ACCEPT bootmgr.efi hash\r\n");
+    J250fRamLogMarker(6, TRUE);
     return EFI_SUCCESS;
   }
   return Status;
@@ -990,6 +1002,8 @@ STATIC EFI_STATUS EFIAPI Win81AutoReadKeyStroke (
     mFakeKeySent = TRUE;
     Key->ScanCode = 0;
     Key->UnicodeChar = L' ';
+    WIN81_RAMLOG("[WIN81] ReadKeyStroke: injected space\r\n");
+    J250fRamLogMarker(4, TRUE);
     return EFI_SUCCESS;
   }
   if (mOrigReadKeyStroke != NULL) {
@@ -1083,6 +1097,8 @@ DeviceBootManagerAfterConsole (
                            Win81Paths[J], (sizeof(mWin81FoundPath)/sizeof(CHAR16)) - 1);
                   LoadSt = gBS->LoadImage(FALSE, gImageHandle, Dp, NULL, 0, &Img);
                   mWin81LoadStatus = LoadSt;
+                  WIN81_RAMLOG("[WIN81] LoadImage=%r path=%S\r\n", LoadSt, mWin81FoundPath);
+                  J250fRamLogMarker(3, !EFI_ERROR(LoadSt));
                   gBS->FreePool(Dp);
                   if (!EFI_ERROR(LoadSt) && Img != NULL) {
                     if (gST != NULL && gST->ConIn != NULL &&
@@ -1092,7 +1108,10 @@ DeviceBootManagerAfterConsole (
                       mFakeKeySent = FALSE;
                       gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
                     }
+                    WIN81_RAMLOG("[WIN81] StartImage ENTER\r\n");
                     StartSt = gBS->StartImage(Img, NULL, NULL);
+                    WIN81_RAMLOG("[WIN81] StartImage RETURN %r\r\n", StartSt);
+                    J250fRamLogMarker(7, !EFI_ERROR(StartSt));
                     if (gST != NULL && gST->ConIn != NULL &&
                         mOrigReadKeyStroke != NULL) {
                       gST->ConIn->ReadKeyStroke = mOrigReadKeyStroke;
