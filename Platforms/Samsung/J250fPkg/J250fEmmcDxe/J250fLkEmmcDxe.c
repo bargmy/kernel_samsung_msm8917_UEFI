@@ -36,14 +36,21 @@ extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINT
 STATIC EFI_EVENT mUsbTimerEvent = NULL;
 STATIC EFI_EVENT mUsbEbsEvent = NULL;
 STATIC BOOLEAN mUsbPollBusy = FALSE;
+STATIC EFI_GUID mPyUsbPollProtocolGuid = {
+  0x4a3b2c1d, 0x9e8f, 0x4765, {0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89}
+};
 
-STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  (VOID)Event;
-  (VOID)Context;
+STATIC VOID EFIAPI PyUsbPollDirect(VOID) {
   if (mUsbPollBusy) return;
   mUsbPollBusy = TRUE;
   (VOID)J250fUsbGadgetPoll();
   mUsbPollBusy = FALSE;
+}
+
+STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  (VOID)Event;
+  (VOID)Context;
+  PyUsbPollDirect();
 }
 
 STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
@@ -285,6 +292,12 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
                                UsbExitBootServicesCallback, NULL,
                                &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
+      {
+        EFI_HANDLE PollHandle = NULL;
+        (VOID)gBS->InstallProtocolInterface(&PollHandle, &mPyUsbPollProtocolGuid,
+                                            EFI_NATIVE_INTERFACE,
+                                            (VOID *)(UINTN)PyUsbPollDirect);
+      }
     }
     Len=AsciiSPrint(Text,sizeof(Text),"PYUSB SUPER start: %r\r\n",UsbStatus);
     SerialPortWrite((UINT8*)Text,Len);

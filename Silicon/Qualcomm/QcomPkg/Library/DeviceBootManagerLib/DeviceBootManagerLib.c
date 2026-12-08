@@ -1277,6 +1277,20 @@ DeviceBootManagerUnableToBoot (
             mWpBootFF10Attempted ? mWpBootFF10Result : EFI_NOT_STARTED,
             gWp81LoadObserved ? gWp81LoadStatus : EFI_NOT_STARTED);
     }
+    {
+      EFI_GUID PollGuid = {
+        0x4a3b2c1d, 0x9e8f, 0x4765, {0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89}
+      };
+      typedef VOID (EFIAPI *PYUSB_POLL_FN)(VOID);
+      PYUSB_POLL_FN PollFn = NULL;
+      if (!EFI_ERROR(gBS->LocateProtocol(&PollGuid, NULL, (VOID **)&PollFn)) &&
+          PollFn != NULL) {
+        for (;;) {
+          PollFn();
+          gBS->Stall(1000);
+        }
+      }
+    }
     gBS->Stall(120000000);
     gRT->ResetSystem(EfiResetShutdown, EFI_SUCCESS, 0, NULL);
     CpuDeadLoop();
