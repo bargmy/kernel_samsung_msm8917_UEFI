@@ -329,6 +329,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     SerialPortWrite((UINT8 *)Text, Len);
     J250fRamLogWrite(Text, Len);
     J250fRamLogMarker(1, !EFI_ERROR(IsoStatus));
+    gBS->Stall(6000000);
   }
   /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4.
      Return EFI_SUCCESS when found so DeviceBootManagerAfterConsole signals
