@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/DfciPacketHeader.h>
 
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/SimpleTextInEx.h>
 #include <Protocol/Security2.h>
 #include <Library/BaseCryptLib.h>
 #include <Protocol/OnScreenKeyboard.h>
@@ -991,6 +992,8 @@ DeviceBootManagerBeforeConsole (
   Such as:
 **/
 STATIC EFI_INPUT_READ_KEY mOrigReadKeyStroke = NULL;
+STATIC EFI_INPUT_READ_KEY_EX mOrigReadKeyStrokeEx = NULL;
+STATIC EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *mHookedConInEx = NULL;
 STATIC EFI_CHECK_EVENT mOrigCheckEvent = NULL;
 STATIC BOOLEAN mFakeKeySent = FALSE;
 
@@ -998,12 +1001,32 @@ STATIC EFI_STATUS EFIAPI Win81AutoCheckEvent (
   IN EFI_EVENT Event
   )
 {
-  if (!mFakeKeySent && gST != NULL && gST->ConIn != NULL &&
-      Event == gST->ConIn->WaitForKey) {
+  if (!mFakeKeySent &&
+      ((gST != NULL && gST->ConIn != NULL && Event == gST->ConIn->WaitForKey) ||
+       (mHookedConInEx != NULL && Event == mHookedConInEx->WaitForKeyEx))) {
     return EFI_SUCCESS;
   }
   if (mOrigCheckEvent != NULL) {
     return mOrigCheckEvent(Event);
+  }
+  return EFI_NOT_READY;
+}
+
+STATIC EFI_STATUS EFIAPI Win81AutoReadKeyStrokeEx (
+  IN  EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *This,
+  OUT EFI_KEY_DATA                      *KeyData
+  )
+{
+  if (!mFakeKeySent && KeyData != NULL) {
+    mFakeKeySent = TRUE;
+    ZeroMem(KeyData, sizeof(*KeyData));
+    KeyData->Key.UnicodeChar = L' ';
+    WIN81_RAMLOG("[WIN81] ReadKeyStrokeEx: injected space\r\n");
+    J250fRamLogMarker(4, TRUE);
+    return EFI_SUCCESS;
+  }
+  if (mOrigReadKeyStrokeEx != NULL) {
+    return mOrigReadKeyStrokeEx(This, KeyData);
   }
   return EFI_NOT_READY;
 }
@@ -1135,6 +1158,14 @@ DeviceBootManagerAfterConsole (
                       mFakeKeySent = FALSE;
                       gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
                       gBS->CheckEvent = Win81AutoCheckEvent;
+                      if (!EFI_ERROR(gBS->HandleProtocol(gST->ConsoleInHandle,
+                                      &gEfiSimpleTextInputExProtocolGuid,
+                                      (VOID **)&mHookedConInEx)) &&
+                          mHookedConInEx != NULL &&
+                          mHookedConInEx->ReadKeyStrokeEx != NULL) {
+                        mOrigReadKeyStrokeEx = mHookedConInEx->ReadKeyStrokeEx;
+                        mHookedConInEx->ReadKeyStrokeEx = Win81AutoReadKeyStrokeEx;
+                      }
                     }
                     if (gST != NULL && gST->ConOut != NULL) {
                       Print(L"[WIN81] StartImage ENTER...\r\n");
@@ -1147,7 +1178,12 @@ DeviceBootManagerAfterConsole (
                         mOrigReadKeyStroke != NULL) {
                       gST->ConIn->ReadKeyStroke = mOrigReadKeyStroke;
                       gBS->CheckEvent = mOrigCheckEvent;
+                      if (mHookedConInEx != NULL && mOrigReadKeyStrokeEx != NULL) {
+                        mHookedConInEx->ReadKeyStrokeEx = mOrigReadKeyStrokeEx;
+                      }
                       mOrigReadKeyStroke = NULL;
+                      mOrigReadKeyStrokeEx = NULL;
+                      mHookedConInEx = NULL;
                       mOrigCheckEvent = NULL;
                     }
                     mWin81StartStatus = StartSt;

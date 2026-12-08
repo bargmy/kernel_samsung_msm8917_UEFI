@@ -36,6 +36,20 @@ STATIC BOOLEAN mReadySeen;
 STATIC EFI_GUID mReadyGuid = {
   0xd7f18d20,0x49b1,0x4e41,{0x8d,0x1a,0x91,0x46,0x6c,0x7e,0x37,0xa2}
 };
+STATIC EFI_GUID mPyUsbPollGuid = {
+  0x4a3b2c1d,0x9e8f,0x4765,{0xab,0xcd,0xef,0x01,0x23,0x45,0x67,0x89}
+};
+typedef VOID (EFIAPI *PYUSB_POLL_FN)(VOID);
+STATIC PYUSB_POLL_FN mPyUsbPoll = NULL;
+
+STATIC VOID PollUsbSafe(VOID) {
+  if (mPyUsbPoll == NULL) {
+    (VOID)gBS->LocateProtocol(&mPyUsbPollGuid, NULL, (VOID **)&mPyUsbPoll);
+  }
+  if (mPyUsbPoll != NULL) {
+    mPyUsbPoll();
+  }
+}
 
 #define HANDOFF_MESSAGE(...) do { \
   CHAR8 Text[256]; \
@@ -181,12 +195,15 @@ STATIC EFI_STATUS EFIAPI TraceHandleProto(
 
 STATIC EFI_STATUS EFIAPI TraceWaitEvent(
   IN UINTN NumberOfEvents, IN EFI_EVENT *Event, OUT UINTN *Index) {
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mWaitCalls < 4) {
-    mLogging = TRUE;
-    mWaitCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] WaitForEvent #%u count=%u\r\n",
-                    mWaitCalls, (UINT32)NumberOfEvents);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
+    PollUsbSafe();
+    if (mWaitCalls < 4) {
+      mLogging = TRUE;
+      mWaitCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] WaitForEvent #%u count=%u\r\n",
+                      mWaitCalls, (UINT32)NumberOfEvents);
+      mLogging = FALSE;
+    }
   }
   return mWaitEvent(NumberOfEvents, Event, Index);
 }
@@ -206,12 +223,15 @@ STATIC EFI_STATUS EFIAPI TraceAllocPages(
 }
 
 STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mStallCalls < 8) {
-    mLogging = TRUE;
-    mStallCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] Stall #%u us=%u\r\n",
-                    mStallCalls, (UINT32)Microseconds);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
+    PollUsbSafe();
+    if (mStallCalls < 8) {
+      mLogging = TRUE;
+      mStallCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] Stall #%u us=%u\r\n",
+                      mStallCalls, (UINT32)Microseconds);
+      mLogging = FALSE;
+    }
   }
   return mStall(Microseconds);
 }
@@ -221,7 +241,7 @@ STATIC EFI_STATUS EFIAPI TraceOpenProto(
   IN EFI_HANDLE AgentHandle, IN EFI_HANDLE ControllerHandle, IN UINT32 Attributes) {
   EFI_STATUS Status = mOpenProto(Handle, Protocol, Interface,
                                  AgentHandle, ControllerHandle, Attributes);
-  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 12) {
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 24) {
     mLogging = TRUE;
     mOpenCalls++;
     HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
