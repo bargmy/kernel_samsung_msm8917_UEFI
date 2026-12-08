@@ -30,12 +30,12 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     // Samsung DTS SMEM: reserved shared APPS/RPM memory, uncached device map.
     {"RPM SMEM", 0x86300000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
 
-    /* Register regions (Qualcomm Snapdragon 425 MSM8917 MMIO windows) */
-    {"RPM Msg RAM",       0x00060000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
+    /* Register regions (Qualcomm Snapdragon 425 MSM8917 MMIO windows, 1MB section aligned) */
+    {"RPM Msg RAM",       0x00000000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"MPM / PS_HOLD",     0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"TLMM/GCC/MDSS/SPMI",0x01000000, 0x01200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"SDCC / BLSP / USB", 0x07800000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
-    {"IMEM",              0x08600000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
+    {"IMEM",              0x08600000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"GIC / APCS / Timer",0x0B000000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
 
     /* Terminator for MMU */
