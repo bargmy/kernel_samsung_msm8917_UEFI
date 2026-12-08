@@ -1008,6 +1008,59 @@ DeviceBootManagerAfterConsole (
       DEBUG ((DEBUG_ERROR,
         "[WP81] EndOfDxe signal %r, exact-donor trust hook %r.\n",
         EventStatus, TrustStatus));
+      {
+        STATIC CONST CHAR16 * CONST Win81Paths[] = {
+          L"\\media\\0\\win81rt_recovery\\efi\\boot\\bootarm.efi",
+          L"\\win81rt_recovery\\efi\\boot\\bootarm.efi"
+        };
+        EFI_HANDLE *FsHandles = NULL;
+        UINTN FsCount = 0, I, J;
+        if (!EFI_ERROR(gBS->LocateHandleBuffer(ByProtocol,
+                                               &gEfiSimpleFileSystemProtocolGuid,
+                                               NULL, &FsCount, &FsHandles))) {
+          for (I = 0; I < FsCount; I++) {
+            EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+            EFI_FILE_PROTOCOL *Root = NULL;
+            if (EFI_ERROR(gBS->HandleProtocol(FsHandles[I],
+                                            &gEfiSimpleFileSystemProtocolGuid,
+                                            (VOID **)&Fs)) || Fs == NULL)
+              continue;
+            if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
+              continue;
+            for (J = 0; J < sizeof(Win81Paths)/sizeof(Win81Paths[0]); J++) {
+              EFI_FILE_PROTOCOL *File = NULL;
+              if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16 *)Win81Paths[J],
+                                        EFI_FILE_MODE_READ, 0)) && File != NULL) {
+                EFI_DEVICE_PATH_PROTOCOL *Dp;
+                EFI_HANDLE Img = NULL;
+                EFI_STATUS LoadSt, StartSt = EFI_NOT_STARTED;
+                File->Close(File);
+                Root->Close(Root);
+                Dp = FileDevicePath(FsHandles[I], (CHAR16 *)Win81Paths[J]);
+                if (Dp != NULL) {
+                  LoadSt = gBS->LoadImage(FALSE, gImageHandle, Dp, NULL, 0, &Img);
+                  gBS->FreePool(Dp);
+                  if (!EFI_ERROR(LoadSt) && Img != NULL) {
+                    StartSt = gBS->StartImage(Img, NULL, NULL);
+                  }
+                  DEBUG ((DEBUG_ERROR,
+                    "[WIN81] Direct bootarm.efi Load=%r Start=%r\n",
+                    LoadSt, StartSt));
+                  if (gST != NULL && gST->ConOut != NULL) {
+                    Print(L"\r\n[WIN81] bootarm.efi Load=%r Start=%r\r\n",
+                          LoadSt, StartSt);
+                  }
+                }
+                gBS->FreePool(FsHandles);
+                goto Win81Done;
+              }
+            }
+            Root->Close(Root);
+          }
+          gBS->FreePool(FsHandles);
+        }
+Win81Done:;
+      }
     }
   }
 

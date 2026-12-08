@@ -315,15 +315,19 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       "Read-only partition/filesystem connection: %r\r\n", Connect);
     SerialPortWrite((UINT8 *)Text, Len);
   }
-  /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4
-     via PyUSB or direct LoadImage; stay in the 1ms PyUSB poll loop here so
-     PyUSB is always responsive without BDS/timer interference. */
+  /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4.
+     Return EFI_SUCCESS when found so DeviceBootManagerAfterConsole signals
+     EndOfDxe, installs Security2 exact-hash trust, and launches bootarm.efi. */
   if (!EFI_ERROR(Status) && mPublished) {
     EFI_STATUS BootStatus = J250fExt4PrepareWin81Boot();
     Len=AsciiSPrint(Text,sizeof(Text),
       "Win8.1 RT Recovery BDS preparation: %r\r\n",BootStatus);
     SerialPortWrite((UINT8*)Text,Len);
-    J250fPyUsbSetFlags(EFI_ERROR(BootStatus) ? 0x1U : 0x3U);
+    if (!EFI_ERROR(BootStatus)) {
+      J250fPyUsbSetFlags(0x3U);
+      return EFI_SUCCESS;
+    }
+    J250fPyUsbSetFlags(0x1U);
   }
   Len=AsciiSPrint(Text,sizeof(Text),
     "eMMC disk initialization: %r\r\nBlock IO published: %a\r\n"
