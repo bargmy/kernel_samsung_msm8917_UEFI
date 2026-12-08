@@ -107,6 +107,11 @@ STATIC EFI_SECURITY2_FILE_AUTHENTICATION mWpOriginalSecurity2Auth;
 STATIC BOOLEAN mWpSecurity2HookInstalled = FALSE;
 STATIC BOOLEAN mWpDonorTrustApplied = FALSE;
 STATIC EFI_STATUS mWpOriginalSecurityStatus = EFI_NOT_STARTED;
+STATIC BOOLEAN mWin81Attempted = FALSE;
+STATIC EFI_STATUS mWin81LoadStatus = EFI_NOT_STARTED;
+STATIC EFI_STATUS mWin81StartStatus = EFI_NOT_STARTED;
+STATIC EFI_HANDLE mWin81FsHandle = NULL;
+STATIC CHAR16 mWin81FoundPath[96];
 
 STATIC BOOLEAN WpHasExactVirtualBootmgrPath (
   CONST EFI_DEVICE_PATH_PROTOCOL *Path
@@ -1039,17 +1044,23 @@ DeviceBootManagerAfterConsole (
                 Root->Close(Root);
                 Dp = FileDevicePath(FsHandles[I], (CHAR16 *)Win81Paths[J]);
                 if (Dp != NULL) {
+                  mWin81Attempted = TRUE;
+                  mWin81FsHandle = FsHandles[I];
+                  StrnCpyS(mWin81FoundPath, sizeof(mWin81FoundPath)/sizeof(CHAR16),
+                           Win81Paths[J], (sizeof(mWin81FoundPath)/sizeof(CHAR16)) - 1);
                   LoadSt = gBS->LoadImage(FALSE, gImageHandle, Dp, NULL, 0, &Img);
+                  mWin81LoadStatus = LoadSt;
                   gBS->FreePool(Dp);
                   if (!EFI_ERROR(LoadSt) && Img != NULL) {
                     StartSt = gBS->StartImage(Img, NULL, NULL);
+                    mWin81StartStatus = StartSt;
                   }
                   DEBUG ((DEBUG_ERROR,
                     "[WIN81] Direct bootarm.efi Load=%r Start=%r\n",
                     LoadSt, StartSt));
                   if (gST != NULL && gST->ConOut != NULL) {
-                    Print(L"\r\n[WIN81] bootarm.efi Load=%r Start=%r\r\n",
-                          LoadSt, StartSt);
+                    Print(L"\r\n[WIN81] %s Load=%r Start=%r\r\n",
+                          mWin81FoundPath, LoadSt, StartSt);
                   }
                 }
                 gBS->FreePool(FsHandles);
@@ -1327,9 +1338,16 @@ DeviceBootManagerUnableToBoot (
       Stage, OrderStatus, (UINT32)OrderCount, OrderFirst);
     (VOID)SerialPortWrite((UINT8 *)Buffer, Length);
     if (gST != NULL && gST->ConOut != NULL) {
-      Print(L"\r\nWP81 BootFF10: %r; LoadImage: %r\r\n",
-            mWpBootFF10Attempted ? mWpBootFF10Result : EFI_NOT_STARTED,
-            gWp81LoadObserved ? gWp81LoadStatus : EFI_NOT_STARTED);
+      if (mWin81Attempted) {
+        Print(L"\r\n[WIN81] FS=%p Path=%s\r\n[WIN81] Load=%r Start=%r\r\n[WIN81] BootFF10=%r\r\n",
+              mWin81FsHandle, mWin81FoundPath,
+              mWin81LoadStatus, mWin81StartStatus,
+              mWpBootFF10Attempted ? mWpBootFF10Result : EFI_NOT_STARTED);
+      } else {
+        Print(L"\r\nWP81 BootFF10: %r; LoadImage: %r\r\n",
+              mWpBootFF10Attempted ? mWpBootFF10Result : EFI_NOT_STARTED,
+              gWp81LoadObserved ? gWp81LoadStatus : EFI_NOT_STARTED);
+      }
     }
     {
       EFI_GUID PollGuid = {
