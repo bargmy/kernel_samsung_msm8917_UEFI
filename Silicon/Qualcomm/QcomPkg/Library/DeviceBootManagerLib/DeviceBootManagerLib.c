@@ -1095,11 +1095,18 @@ DeviceBootManagerAfterConsole (
                   mWin81FsHandle = FsHandles[I];
                   StrnCpyS(mWin81FoundPath, sizeof(mWin81FoundPath)/sizeof(CHAR16),
                            Win81Paths[J], (sizeof(mWin81FoundPath)/sizeof(CHAR16)) - 1);
+                  if (gST != NULL && gST->ConOut != NULL) {
+                    (VOID)gST->ConOut->ClearScreen(gST->ConOut);
+                    Print(L"[WIN81] FS=%p Path=%s\r\n", mWin81FsHandle, mWin81FoundPath);
+                  }
                   LoadSt = gBS->LoadImage(FALSE, gImageHandle, Dp, NULL, 0, &Img);
                   mWin81LoadStatus = LoadSt;
                   WIN81_RAMLOG("[WIN81] LoadImage=%r path=%S\r\n", LoadSt, mWin81FoundPath);
                   J250fRamLogMarker(3, !EFI_ERROR(LoadSt));
                   gBS->FreePool(Dp);
+                  if (gST != NULL && gST->ConOut != NULL) {
+                    Print(L"[WIN81] LoadImage=%r Img=%p\r\n", LoadSt, Img);
+                  }
                   if (!EFI_ERROR(LoadSt) && Img != NULL) {
                     if (gST != NULL && gST->ConIn != NULL &&
                         gST->ConIn->ReadKeyStroke != NULL &&
@@ -1107,6 +1114,9 @@ DeviceBootManagerAfterConsole (
                       mOrigReadKeyStroke = gST->ConIn->ReadKeyStroke;
                       mFakeKeySent = FALSE;
                       gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
+                    }
+                    if (gST != NULL && gST->ConOut != NULL) {
+                      Print(L"[WIN81] StartImage ENTER...\r\n");
                     }
                     WIN81_RAMLOG("[WIN81] StartImage ENTER\r\n");
                     StartSt = gBS->StartImage(Img, NULL, NULL);
