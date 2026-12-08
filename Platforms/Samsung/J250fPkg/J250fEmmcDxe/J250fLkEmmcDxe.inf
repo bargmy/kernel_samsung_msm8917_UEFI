@@ -12,6 +12,7 @@
   J250fLkEmmcDxe.c
   J250fLkBackend.c
   J250fUsbGadget.c
+  J250fPyUsbSuper.c
   J250fAdbShell.c
   J250fExt4Commands.c
   J250fWpIsolated.c

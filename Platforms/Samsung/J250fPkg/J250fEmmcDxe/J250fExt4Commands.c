@@ -5,10 +5,13 @@
 #include <Uefi.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Guid/FileInfo.h>
+#include <Guid/GlobalVariable.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/DevicePathLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 
 /* Matches the private ext4-volume marker installed by J250fExt4Dxe. */
 STATIC EFI_GUID mExt4VolumeGuid = {
@@ -145,4 +148,97 @@ Done:
                    "ext4: operation failed: %u %a\r\n", (UINT32)Status,
                    "(see firmware status)");
   return TRUE;
+}
+
+STATIC EFI_GUID mWin81ReadyGuid = {
+  0xd7f18d20, 0x49b1, 0x4e41, {0x8d,0x1a,0x91,0x46,0x6c,0x7e,0x37,0xa2}
+};
+
+/**
+  Locate extracted Windows 8.1 RT recovery bootarm.efi on mounted filesystems
+  (such as /sdcard/win81rt_recovery on userdata ext4) and register BootFF10 so
+  BDS boots directly from it without modifying or formatting partitions.
+**/
+EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot (VOID) {
+  STATIC CONST CHAR16 * CONST Candidates[] = {
+    L"\\media\\0\\win81rt_recovery\\efi\\boot\\bootarm.efi",
+    L"\\win81rt_recovery\\efi\\boot\\bootarm.efi",
+    L"\\efi\\boot\\bootarm.efi"
+  };
+  STATIC CONST CHAR16 Description[] = L"Windows 8.1 RT Recovery";
+  EFI_HANDLE *Handles = NULL;
+  EFI_HANDLE FoundFs = NULL;
+  CONST CHAR16 *FoundPath = NULL;
+  UINTN Count = 0, I, J;
+  EFI_STATUS Status;
+  EFI_DEVICE_PATH_PROTOCOL *Path = NULL;
+  UINTN PathSize, DescSize, OptSize;
+  UINT8 *Option = NULL;
+  UINT32 Attributes = 1U;
+  UINT16 FilePathLength, BootOrder = 0xff10;
+  UINT32 VarAttrs = EFI_VARIABLE_NON_VOLATILE |
+                    EFI_VARIABLE_BOOTSERVICE_ACCESS |
+                    EFI_VARIABLE_RUNTIME_ACCESS;
+  STATIC UINT32 mReadyMarker = 0x57383152U;
+
+  Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                   NULL, &Count, &Handles);
+  if (EFI_ERROR(Status) || Count == 0) return EFI_NOT_FOUND;
+
+  for (I = 0; I < Count && FoundFs == NULL; I++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+    EFI_FILE_PROTOCOL *Root = NULL;
+    if (EFI_ERROR(gBS->HandleProtocol(Handles[I],
+                                    &gEfiSimpleFileSystemProtocolGuid,
+                                    (VOID **)&Fs)) || Fs == NULL)
+      continue;
+    if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
+      continue;
+    for (J = 0; J < sizeof(Candidates) / sizeof(Candidates[0]); J++) {
+      EFI_FILE_PROTOCOL *File = NULL;
+      if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16 *)Candidates[J],
+                                EFI_FILE_MODE_READ, 0)) && File != NULL) {
+        File->Close(File);
+        FoundFs = Handles[I];
+        FoundPath = Candidates[J];
+        break;
+      }
+    }
+    Root->Close(Root);
+  }
+  gBS->FreePool(Handles);
+  if (FoundFs == NULL || FoundPath == NULL) return EFI_NOT_FOUND;
+
+  Path = FileDevicePath(FoundFs, (CHAR16 *)FoundPath);
+  if (Path == NULL) return EFI_OUT_OF_RESOURCES;
+  PathSize = GetDevicePathSize(Path);
+  DescSize = StrSize(Description);
+  if (PathSize > MAX_UINT16 || PathSize > MAX_UINTN - DescSize - 6) {
+    gBS->FreePool(Path);
+    return EFI_INVALID_PARAMETER;
+  }
+  FilePathLength = (UINT16)PathSize;
+  OptSize = 6 + DescSize + PathSize;
+  Status = gBS->AllocatePool(EfiBootServicesData, OptSize, (VOID **)&Option);
+  if (EFI_ERROR(Status)) {
+    gBS->FreePool(Path);
+    return Status;
+  }
+  CopyMem(Option, &Attributes, sizeof(Attributes));
+  CopyMem(Option + 4, &FilePathLength, sizeof(FilePathLength));
+  CopyMem(Option + 6, Description, DescSize);
+  CopyMem(Option + 6 + DescSize, Path, PathSize);
+  gBS->FreePool(Path);
+
+  Status = gRT->SetVariable(L"BootFF10", &gEfiGlobalVariableGuid,
+                            VarAttrs, OptSize, Option);
+  gBS->FreePool(Option);
+  if (EFI_ERROR(Status)) return Status;
+
+  Status = gRT->SetVariable(L"BootOrder", &gEfiGlobalVariableGuid,
+                            VarAttrs, sizeof(BootOrder), &BootOrder);
+  if (EFI_ERROR(Status)) return Status;
+
+  return gBS->InstallProtocolInterface(&FoundFs, &mWin81ReadyGuid,
+                                       EFI_NATIVE_INTERFACE, &mReadyMarker);
 }

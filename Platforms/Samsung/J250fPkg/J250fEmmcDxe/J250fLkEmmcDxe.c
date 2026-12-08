@@ -27,6 +27,35 @@ extern EFI_STATUS EFIAPI J250fLogBoardWrite(EFI_LBA Lba, CONST VOID *Buffer);
 extern EFI_STATUS EFIAPI J250fUsbDiagCommand(UINT16,UINT16,UINT16,VOID*,UINTN*);
 extern VOID EFIAPI J250fWpInit(EFI_HANDLE Parent);
 extern EFI_STATUS EFIAPI J250fWpPrepareBds(VOID);
+extern EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot(VOID);
+extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
+extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
+extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
+extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINTN);
+
+STATIC EFI_EVENT mUsbTimerEvent = NULL;
+STATIC EFI_EVENT mUsbEbsEvent = NULL;
+STATIC BOOLEAN mUsbPollBusy = FALSE;
+
+STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  (VOID)Event;
+  (VOID)Context;
+  if (mUsbPollBusy) return;
+  mUsbPollBusy = TRUE;
+  (VOID)J250fUsbGadgetPoll();
+  mUsbPollBusy = FALSE;
+}
+
+STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  (VOID)Event;
+  (VOID)Context;
+  if (mUsbTimerEvent != NULL) {
+    (VOID)gBS->SetTimer(mUsbTimerEvent, TimerCancel, 0);
+    (VOID)gBS->CloseEvent(mUsbTimerEvent);
+    mUsbTimerEvent = NULL;
+  }
+  J250fUsbGadgetStop();
+}
 
 typedef struct {
   VENDOR_DEVICE_PATH Vendor;
@@ -238,8 +267,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
   Len=AsciiSPrint(Text,sizeof(Text),"J250F: initializing eMMC (one-bit, 400kHz)...\r\n");
   SerialPortWrite((UINT8*)Text,Len);
   {
-    EFI_STATUS UsbStatus=J250fUsbGadgetStart(J250fUsbDiagCommand);
-    Len=AsciiSPrint(Text,sizeof(Text),"ADB DEBUG start: %r\r\n",UsbStatus);
+    EFI_STATUS UsbStatus;
+    J250fPyUsbInit(ImageHandle, 0);
+    UsbStatus = J250fUsbGadgetStart(J250fPyUsbIn);
+    if (!EFI_ERROR(UsbStatus)) {
+      J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
+    }
+    Len=AsciiSPrint(Text,sizeof(Text),"PYUSB SUPER start: %r\r\n",UsbStatus);
     SerialPortWrite((UINT8*)Text,Len);
     Len=AsciiSPrint(Text,sizeof(Text),"USB GCC CORE=%08x AHB=%08x USBMODE=%08x\r\n",
       MmioRead32(0x01841004u),MmioRead32(0x01841008u),MmioRead32(0x078DB1A8u));
@@ -247,7 +281,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
   }
   Status=InstallDisk();
   /* DiskIo, GPT PartitionDxe and ext4 are DXE APRIORI drivers. This entry
-     runs a persistent ADB loop, so DXE would not dispatch more drivers until
+     runs a persistent USB session, so DXE would not dispatch more drivers until
      firmware exit. Connect the read-only physical disk recursively first. */
   if (!EFI_ERROR(Status) && mPublished) {
     EFI_STATUS Connect = gBS->ConnectController(mDisk.Handle, NULL, NULL, TRUE);
@@ -255,30 +289,44 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       "Read-only partition/filesystem connection: %r\r\n", Connect);
     SerialPortWrite((UINT8 *)Text, Len);
   }
-  /* The normal boot path: stage only EFIESP, conceal public physical eMMC,
-     create BootFF10, then RETURN from this DXE entry. EndOfDxe and BDS must
-     run before Windows Boot Manager is loaded. If staging fails, retain ADB
-     diagnostics and do not enter BDS with the original disk visible. */
+  /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4
+     (or fall back to WP81 virtual ESP) while keeping PyUSB active via timer
+     until ExitBootServices. */
   if (!EFI_ERROR(Status) && mPublished) {
-    EFI_STATUS BootStatus=J250fWpPrepareBds();
+    EFI_STATUS BootStatus = J250fExt4PrepareWin81Boot();
     Len=AsciiSPrint(Text,sizeof(Text),
-      "WP81 EFI-only BDS preparation: %r\r\n",BootStatus);
+      "Win8.1 RT Recovery BDS preparation: %r\r\n",BootStatus);
     SerialPortWrite((UINT8*)Text,Len);
+    if (EFI_ERROR(BootStatus)) {
+      BootStatus = J250fWpPrepareBds();
+      Len=AsciiSPrint(Text,sizeof(Text),
+        "WP81 EFI-only BDS preparation: %r\r\n",BootStatus);
+      SerialPortWrite((UINT8*)Text,Len);
+    }
     if (!EFI_ERROR(BootStatus)) {
-      J250fUsbGadgetStop();
-      J250fAdbShellFinish();
+      J250fPyUsbSetFlags(0x3U);
+      if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
+                                      TPL_CALLBACK, UsbTimerCallback,
+                                      NULL, &mUsbTimerEvent))) {
+        (VOID)gBS->SetTimer(mUsbTimerEvent, TimerPeriodic, 10000);
+      }
+      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
+                               UsbExitBootServicesCallback, NULL,
+                               &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
       return EFI_SUCCESS;
     }
+    J250fPyUsbSetFlags(0x1U);
   }
   Len=AsciiSPrint(Text,sizeof(Text),
     "eMMC disk initialization: %r\r\nBlock IO published: %a\r\n"
-    "ADB session stays available until firmware exit or reboot.\r\n",Status,mPublished?"YES (read-only)":"NO");
+    "PyUSB super-access session stays active.\r\n",Status,mPublished?"YES (read-only)":"NO");
   SerialPortWrite((UINT8*)Text,Len);
   while(!J250fAdbShellExitRequested()) {
     EFI_STATUS Usb=J250fUsbGadgetPoll();
     if(EFI_ERROR(Usb)){
       J250fUsbGadgetStop();gBS->Stall(1000000);
-      (VOID)J250fUsbGadgetStart(J250fUsbDiagCommand);
+      (VOID)J250fUsbGadgetStart(J250fPyUsbIn);
+      J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
     }
     gBS->Stall(1000);
   }

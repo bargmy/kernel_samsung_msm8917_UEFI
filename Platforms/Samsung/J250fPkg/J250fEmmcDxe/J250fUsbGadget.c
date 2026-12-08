@@ -51,7 +51,7 @@
 #define J250F_USB_TEST_VID 0x1209
 #endif
 #ifndef J250F_USB_TEST_PID
-#define J250F_USB_TEST_PID 0x8918
+#define J250F_USB_TEST_PID 0x8919
 #endif
 
 #pragma pack(1)
@@ -87,8 +87,11 @@ STATIC EFI_STATUS BulkConfigure(VOID);
 STATIC EFI_STATUS BulkPoll(UINT32 Complete);
 STATIC EFI_PHYSICAL_ADDRESS mDma;
 STATIC BOOLEAN mStarted, mTxPending, mNeedStatusOut, mDmaQuarantined;
+STATIC BOOLEAN mRxOutPending;
+STATIC USB_SETUP mRxOutSetup;
 STATIC UINT8 mConfiguration;
 STATIC J250F_USB_DIAG_COMMAND mCommand;
+STATIC J250F_USB_OUT_COMMAND mOutCommand;
 
 STATIC CONST UINT8 mDevice[] = {18,
                                 1,
@@ -108,10 +111,10 @@ STATIC CONST UINT8 mDevice[] = {18,
                                 2,
                                 3,
                                 1};
-/* ADB interface: vendor class, ADB subclass/protocol, bulk OUT/IN. */
+/* WinUSB vendor interface: class/subclass/protocol 0xff/0x00/0x00, bulk OUT/IN. */
 STATIC UINT8 mConfig[] = {
-    9, 2, 32, 0, 1,    1, 0,    0x80, 50, 9, 4, 0,    0, 2,    0xff, 0x42,
-    1, 0, 7,  5, 0x01, 2, 0x00, 0x02, 0,  7, 5, 0x81, 2, 0x00, 0x02, 0};
+    9, 2, 32, 0, 1,    1, 0,    0x80, 50, 9, 4, 0,    0, 2,    0xff, 0x00,
+    0, 0, 7,  5, 0x01, 2, 0x00, 0x02, 0,  7, 5, 0x81, 2, 0x00, 0x02, 0};
 STATIC CONST UINT8 mQualifier[] = {10, 6, 0, 2, 0, 0, 0, 64, 1, 0};
 STATIC CONST UINT8 mSerial[] = {22,  3, 'J', 0, '2', 0, '5', 0, '0', 0, 'F', 0,
                                 '-', 0, 'U', 0, 'E', 0, 'F', 0, 'I', 0};
@@ -142,9 +145,10 @@ STATIC CONST UINT8 mMsProperties[] = {
 STATIC CONST UINT8 mLang[] = {4, 3, 9, 4};
 STATIC CONST UINT8 mManufacturer[] = {18,  3, 'J', 0, '2', 0, '5', 0, '0', 0,
                                       'F', 0, ' ', 0, 'M', 0, 'u', 0};
-STATIC CONST UINT8 mProduct[] = {30, 3, 74, 0, 50, 0, 53, 0, 48, 0,
-                                 70, 0, 32, 0, 85, 0, 69, 0, 70, 0,
-                                 73, 0, 32, 0, 65, 0, 68, 0, 66, 0};
+STATIC CONST UINT8 mProduct[] = {34, 3, 'J', 0, '2', 0, '5', 0, '0', 0,
+                                 'F', 0, ' ', 0, 'U', 0, 'E', 0, 'F', 0,
+                                 'I', 0, ' ', 0, 'P', 0, 'y', 0, 'U', 0,
+                                 'S', 0, 'B', 0};
 
 STATIC UINT32 R(UINTN Offset) { return MmioRead32(BASE + Offset); }
 STATIC VOID W(UINTN Offset, UINT32 Value) {
@@ -177,6 +181,8 @@ STATIC VOID SetupHeads(VOID) {
   Flush(mQh, 2048);
   mTxPending = FALSE;
   mNeedStatusOut = FALSE;
+  mRxOutPending = FALSE;
+  mRxOutPending = FALSE;
   mConfiguration = 0;
   mBulkRxArmed = FALSE;
   mBulkTxStage = 0;
@@ -245,6 +251,7 @@ STATIC VOID HandleSetup(VOID) {
   }
   mTxPending = FALSE;
   mNeedStatusOut = FALSE;
+  mRxOutPending = FALSE;
   /* A fresh control SETUP clears any previous EP0 stall. */
   W(EPCTRL0, R(EPCTRL0) & ~((1u << 16) | 1u));
   if (S.Type == 0x80 && S.Request == 6) {
@@ -351,6 +358,24 @@ STATIC VOID HandleSetup(VOID) {
       StallEp0();
       return;
     }
+  } else if (S.Type == 0x40 && mConfiguration == 1 && mOutCommand != NULL &&
+             S.Length <= MAX_DATA) {
+    if (S.Length == 0) {
+      Status = mOutCommand(S.Request, S.Value, S.Index, NULL, 0);
+      if (EFI_ERROR(Status))
+        StallEp0();
+      else
+        (VOID) SendIn(0, FALSE);
+    } else {
+      Status = Prime(RX0, mTdOut, &mQh[0], S.Length);
+      if (EFI_ERROR(Status))
+        StallEp0();
+      else {
+        mRxOutSetup = S;
+        mRxOutPending = TRUE;
+      }
+    }
+    return;
   } else {
     StallEp0();
     return;
@@ -480,6 +505,29 @@ EFI_STATUS J250fUsbGadgetPoll(VOID) {
   Complete = R(EPCOMPLETE);
   if (Complete)
     W(EPCOMPLETE, Complete);
+  if (mRxOutPending && (Complete & RX0)) {
+    UINTN Remaining, Received;
+    EFI_STATUS S;
+    mRxOutPending = FALSE;
+    Invalidate(mTdOut, sizeof(*mTdOut));
+    if ((mTdOut->Info & 0x68u) != 0) {
+      StallEp0();
+      return EFI_DEVICE_ERROR;
+    }
+    Remaining = (mTdOut->Info >> 16) & 0x7fffu;
+    Received = (Remaining <= mRxOutSetup.Length)
+                   ? (mRxOutSetup.Length - Remaining)
+                   : 0;
+    Invalidate(mBuffer, MAX_DATA);
+    S = (mOutCommand != NULL)
+            ? mOutCommand(mRxOutSetup.Request, mRxOutSetup.Value,
+                          mRxOutSetup.Index, mBuffer, Received)
+            : EFI_UNSUPPORTED;
+    if (EFI_ERROR(S))
+      StallEp0();
+    else
+      (VOID) SendIn(0, FALSE);
+  }
   if (mTxPending && (Complete & TX0)) {
     mTxPending = FALSE;
     Invalidate(mTdIn, sizeof(*mTdIn));
@@ -498,6 +546,9 @@ EFI_STATUS J250fUsbGadgetPoll(VOID) {
   (VOID) Events;
   return BulkPoll(Complete);
 }
+VOID J250fUsbGadgetSetOutHandler(J250F_USB_OUT_COMMAND OutCommand) {
+  mOutCommand = OutCommand;
+}
 VOID J250fUsbGadgetStop(VOID) {
   if (!mStarted)
     return;
@@ -510,6 +561,7 @@ VOID J250fUsbGadgetStop(VOID) {
   }
   mStarted = FALSE;
   mCommand = NULL;
+  mOutCommand = NULL;
   mBuffer = NULL;
   mQh = NULL;
 }

@@ -261,6 +261,9 @@ STATIC size_t Execute(void *Ctx, const char *Cmd, char *Out, size_t Cap) {
                      Cmd);
 }
 VOID J250fAdbShellInit(EFI_HANDLE Parent) { mParent = Parent; }
+UINTN J250fAdbShellExecute(CONST CHAR8 *Cmd, CHAR8 *Out, UINTN Cap) {
+  return (UINTN)Execute(NULL, Cmd, Out, Cap);
+}
 VOID J250fAdbShellOps(jadb_ops *Ops) {
   ZeroMem(Ops, sizeof(*Ops));
   Ops->execute = Execute;
