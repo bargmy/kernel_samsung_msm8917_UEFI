@@ -343,9 +343,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     J250fRamLogMarker(2, !EFI_ERROR(BootStatus));
     if (!EFI_ERROR(BootStatus)) {
       EFI_STATUS TraceStatus = J250fHandoffTraceInstall();
+      UINTN W;
       Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] handoff trace install: %r\r\n",TraceStatus);
       J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
+      for (W = 0; W < 5000; ++W) {
+        PyUsbPollDirect();
+        gBS->Stall(1000);
+      }
       return EFI_SUCCESS;
     }
     J250fPyUsbSetFlags(0x1U);

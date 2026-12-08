@@ -170,12 +170,15 @@ STATIC EFI_STATUS EFIAPI TraceGetMemMap(
 STATIC EFI_STATUS EFIAPI TraceLocateProto(
   IN EFI_GUID *Protocol, IN VOID *Registration, OUT VOID **Interface) {
   EFI_STATUS Status = mLocateProto(Protocol, Registration, Interface);
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mLocateCalls < 12) {
-    mLogging = TRUE;
-    mLocateCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] LocateProto #%u %g -> %r\r\n",
-                    mLocateCalls, Protocol, Status);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
+    PollUsbSafe();
+    if (mLocateCalls < 12) {
+      mLogging = TRUE;
+      mLocateCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] LocateProto #%u %g -> %r\r\n",
+                      mLocateCalls, Protocol, Status);
+      mLogging = FALSE;
+    }
   }
   return Status;
 }
@@ -183,12 +186,15 @@ STATIC EFI_STATUS EFIAPI TraceLocateProto(
 STATIC EFI_STATUS EFIAPI TraceHandleProto(
   IN EFI_HANDLE Handle, IN EFI_GUID *Protocol, OUT VOID **Interface) {
   EFI_STATUS Status = mHandleProto(Handle, Protocol, Interface);
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mHandleCalls < 12) {
-    mLogging = TRUE;
-    mHandleCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] HandleProto #%u %g -> %r\r\n",
-                    mHandleCalls, Protocol, Status);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
+    PollUsbSafe();
+    if (mHandleCalls < 12) {
+      mLogging = TRUE;
+      mHandleCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] HandleProto #%u %g -> %r\r\n",
+                      mHandleCalls, Protocol, Status);
+      mLogging = FALSE;
+    }
   }
   return Status;
 }
@@ -241,12 +247,15 @@ STATIC EFI_STATUS EFIAPI TraceOpenProto(
   IN EFI_HANDLE AgentHandle, IN EFI_HANDLE ControllerHandle, IN UINT32 Attributes) {
   EFI_STATUS Status = mOpenProto(Handle, Protocol, Interface,
                                  AgentHandle, ControllerHandle, Attributes);
-  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 24) {
-    mLogging = TRUE;
-    mOpenCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
-                    mOpenCalls, Protocol, Status);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
+    PollUsbSafe();
+    if (mOpenCalls < 24) {
+      mLogging = TRUE;
+      mOpenCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
+                      mOpenCalls, Protocol, Status);
+      mLogging = FALSE;
+    }
   }
   return Status;
 }
@@ -255,12 +264,15 @@ STATIC EFI_STATUS EFIAPI TraceLocBuf(
   IN EFI_LOCATE_SEARCH_TYPE SearchType, IN EFI_GUID *Protocol OPTIONAL,
   IN VOID *SearchKey OPTIONAL, IN OUT UINTN *NoHandles, OUT EFI_HANDLE **Buffer) {
   EFI_STATUS Status = mLocBuf(SearchType, Protocol, SearchKey, NoHandles, Buffer);
-  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mLocBufCalls < 8) {
-    mLogging = TRUE;
-    mLocBufCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] LocBuf #%u %g n=%u -> %r\r\n",
-                    mLocBufCalls, Protocol, NoHandles ? (UINT32)*NoHandles : 0U, Status);
-    mLogging = FALSE;
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
+    PollUsbSafe();
+    if (mLocBufCalls < 8) {
+      mLogging = TRUE;
+      mLocBufCalls++;
+      HANDOFF_MESSAGE("[WP81 HANDOFF] LocBuf #%u %g n=%u -> %r\r\n",
+                      mLocBufCalls, Protocol, NoHandles ? (UINT32)*NoHandles : 0U, Status);
+      mLogging = FALSE;
+    }
   }
   return Status;
 }
