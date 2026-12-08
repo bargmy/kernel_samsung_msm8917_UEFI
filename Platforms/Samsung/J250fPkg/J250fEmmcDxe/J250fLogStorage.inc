@@ -187,7 +187,7 @@ EFI_STATUS EFIAPI J250fLogWriteRecord(UINT32 Index, CONST VOID *Data) {
 STATIC VOID LogStart(VOID) {
   UINT8 Super[1024];
   EFI_STATUS Status;
-  if (!mLogMapped || !mBacking.Concealed) return;
+  if (!mLogMapped) return;
   Status = ReadDisk(&mBacking.Ext4, 1024, sizeof(Super), Super);
   if (!EFI_ERROR(Status) && !CompareMem(Super, mLogSuper, sizeof(Super)))
     Status = J250fLogInstall(mLogNext);

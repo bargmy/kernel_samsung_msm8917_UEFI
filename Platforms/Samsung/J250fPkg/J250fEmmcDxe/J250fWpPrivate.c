@@ -294,6 +294,48 @@ STATIC EFI_STATUS NoPublicDisks (VOID) {
   return Status == EFI_NOT_FOUND ? EFI_SUCCESS : Status;
 }
 
+EFI_STATUS EFIAPI J250fLogPrepareOnly (VOID) {
+  EFI_STATUS Status;
+  UINT64 Start = 0, End = 0;
+  EXT4_NODE Root, Folder;
+  UINT32 Inode;
+  if (mLogMapped) return EFI_ALREADY_STARTED;
+  Status = LocateRawDisk();
+  if (EFI_ERROR(Status)) return Status;
+  Status = LocateUserdata(&Start, &End);
+  if (EFI_ERROR(Status)) return Status;
+  mBacking.PhysicalStart = Start;
+  mBacking.Media.MediaId = 1;
+  mBacking.Media.MediaPresent = TRUE;
+  mBacking.Media.LogicalPartition = TRUE;
+  mBacking.Media.ReadOnly = TRUE;
+  mBacking.Media.BlockSize = WP_SECTOR_SIZE;
+  mBacking.Media.IoAlign = mBacking.Raw->Media->IoAlign;
+  mBacking.Media.LastBlock = End - Start;
+  mBacking.Io.Revision = EFI_BLOCK_IO_PROTOCOL_REVISION;
+  mBacking.Io.Media = &mBacking.Media;
+  mBacking.Io.Reset = BackingReset;
+  mBacking.Io.ReadBlocks = BackingRead;
+  mBacking.Io.WriteBlocks = BackingWrite;
+  mBacking.Io.FlushBlocks = BackingFlush;
+  mBacking.Ext4.Disk = &mBacking.Io;
+  Status = Ext4Probe(&mBacking.Ext4);
+  if (EFI_ERROR(Status)) return Status;
+  Status = Ext4LoadInode(&mBacking.Ext4, 2, &Root);
+  if (EFI_ERROR(Status)) return Status;
+  Status = Ext4Lookup(&mBacking.Ext4, &Root, L"wp81", &Inode);
+  if (EFI_ERROR(Status)) return Status;
+  Status = Ext4LoadInode(&mBacking.Ext4, Inode, &Folder);
+  if (EFI_ERROR(Status)) return Status;
+  if ((Folder.Mode & 0xf000) != 0x4000) return EFI_UNSUPPORTED;
+  Status = LogStage(&mBacking.Ext4, &Folder);
+  if (!EFI_ERROR(Status)) {
+    mBacking.Staged = TRUE;
+    LogStart();
+  }
+  return Status;
+}
+
 EFI_STATUS EFIAPI J250fWpPrivateConceal (VOID) {
   EFI_STATUS Status;
   if (!mBacking.Staged || !mBacking.RawHandle || mBacking.Concealed)

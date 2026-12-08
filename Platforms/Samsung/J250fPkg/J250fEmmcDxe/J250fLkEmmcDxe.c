@@ -27,6 +27,7 @@ extern EFI_STATUS EFIAPI J250fLogBoardWrite(EFI_LBA Lba, CONST VOID *Buffer);
 extern EFI_STATUS EFIAPI J250fUsbDiagCommand(UINT16,UINT16,UINT16,VOID*,UINTN*);
 extern VOID EFIAPI J250fWpInit(EFI_HANDLE Parent);
 extern EFI_STATUS EFIAPI J250fWpPrepareBds(VOID);
+extern EFI_STATUS EFIAPI J250fLogPrepareOnly(VOID);
 extern EFI_STATUS EFIAPI J250fIsoMount(VOID);
 extern EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot(VOID);
 extern EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID);
@@ -320,10 +321,11 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
      firmware exit. Connect the read-only physical disk recursively first. */
   if (!EFI_ERROR(Status) && mPublished) {
     EFI_STATUS Connect = gBS->ConnectController(mDisk.Handle, NULL, NULL, TRUE);
+    EFI_STATUS LogStatus = J250fLogPrepareOnly();
     EFI_STATUS IsoStatus = J250fIsoMount();
     Len = AsciiSPrint(Text, sizeof(Text),
-      "Read-only partition/filesystem connection: %r, ISO mount: %r\r\n",
-      Connect, IsoStatus);
+      "Read-only partition/filesystem connection: %r, log: %r, ISO mount: %r\r\n",
+      Connect, LogStatus, IsoStatus);
     SerialPortWrite((UINT8 *)Text, Len);
     J250fRamLogWrite(Text, Len);
     J250fRamLogMarker(1, !EFI_ERROR(IsoStatus));
