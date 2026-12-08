@@ -174,7 +174,7 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
    General EFI BlockIo and ext4 File.Write remain read-only. */
 EFI_STATUS EFIAPI J250fLogWriteRecord(UINT32 Index, CONST VOID *Data) {
   EFI_STATUS Status;
-  if (!mLogMapped || !mBacking.Concealed || Index != mLogNext ||
+  if (!mLogMapped || Index != mLogNext ||
       Index >= LOG_SECTORS || !Data)
     return EFI_ACCESS_DENIED;
   if (!LogValidUsed(Data, Index)) return EFI_INVALID_PARAMETER;
