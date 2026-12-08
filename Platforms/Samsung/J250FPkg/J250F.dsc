@@ -82,6 +82,7 @@
 [Components.common]
   J250fPkg/AdbDebug/Hello/J250fAdbHello.inf
   J250fPkg/PlatformIntegration/J250fPowerDxe.inf
+  J250fPkg/J250fAcpiDxe/J250fAcpiDxe.inf
   J250fPkg/J250fGopDxe/J250fGopDxe.inf
   # Build only, not included in the phone firmware image.
   J250fPkg/J250fGopDxe/J250fGopTest.inf

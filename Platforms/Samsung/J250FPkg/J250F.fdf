@@ -77,6 +77,7 @@ READ_LOCK_STATUS   = TRUE
 
   # ACPI and SMBIOS
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+  INF J250fPkg/J250fAcpiDxe/J250fAcpiDxe.inf
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   INF MSM8917Pkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
 
