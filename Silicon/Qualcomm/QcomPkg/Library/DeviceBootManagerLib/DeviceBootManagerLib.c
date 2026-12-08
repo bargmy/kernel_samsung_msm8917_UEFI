@@ -97,6 +97,12 @@ STATIC CONST UINT8 mWpDonorBootmgrSha256[32] = {
   0xac,0xde,0x21,0x9e,0x6b,0x88,0x28,0xfb,
   0x46,0x5e,0xd8,0x31,0x8b,0xfa,0x6a,0xdf
 };
+STATIC CONST UINT8 mWin81BootarmSha256[32] = {
+  0x5d,0xcf,0x00,0x1e,0x5b,0xe0,0xbf,0x25,
+  0x2d,0x30,0x3f,0x03,0x77,0xc4,0xda,0xd6,
+  0x7a,0x07,0x0a,0xed,0x30,0x7b,0x0f,0x61,
+  0x53,0xd1,0x12,0x5b,0xf3,0x46,0xb3,0x97
+};
 STATIC EFI_SECURITY2_FILE_AUTHENTICATION mWpOriginalSecurity2Auth;
 STATIC BOOLEAN mWpSecurity2HookInstalled = FALSE;
 STATIC BOOLEAN mWpDonorTrustApplied = FALSE;
@@ -160,20 +166,27 @@ STATIC EFI_STATUS EFIAPI WpExactDonorSecurity2Auth (
     return Status;
   /* Note the marker exists only after private eMMC backing is staged,
      public physical BlockIo is removed, and virtual GPT is validated. */
-  if (FileBuffer == NULL || FileSize != 771152 ||
+  if (FileBuffer == NULL ||
       EFI_ERROR(gBS->LocateProtocol(&mWpEspReadyGuid,NULL,&Ready)) ||
-      Ready == NULL || !WpHasExactVirtualBootmgrPath(File) ||
-      !Sha256HashAll(FileBuffer,FileSize,Digest) ||
-      CompareMem(Digest,mWpDonorBootmgrSha256,sizeof(Digest)) != 0)
+      Ready == NULL ||
+      !Sha256HashAll(FileBuffer,FileSize,Digest))
     return Status;
-  /* A deliberate exception for this exact donor image only. No other EFI
-     binary, no physical disk, and no image with a different hash is allowed.
-     This skips the original handler's denial for exactly this one image. */
-  mWpDonorTrustApplied = TRUE;
-  DEBUG ((DEBUG_ERROR,
-    "[WP81] ACCEPT exact donor BOOTMGFW.EFI sha256, original Security2=%r; "
-    "experimental image-specific trust override.\n", Status));
-  return EFI_SUCCESS;
+  if (FileSize == 771152 && WpHasExactVirtualBootmgrPath(File) &&
+      CompareMem(Digest,mWpDonorBootmgrSha256,sizeof(Digest)) == 0) {
+    mWpDonorTrustApplied = TRUE;
+    DEBUG ((DEBUG_ERROR,
+      "[WP81] ACCEPT exact donor BOOTMGFW.EFI sha256, original Security2=%r; "
+      "experimental image-specific trust override.\n", Status));
+    return EFI_SUCCESS;
+  }
+  if (FileSize == 761704 &&
+      CompareMem(Digest,mWin81BootarmSha256,sizeof(Digest)) == 0) {
+    mWpDonorTrustApplied = TRUE;
+    DEBUG ((DEBUG_ERROR,
+      "[WIN81] ACCEPT exact bootarm.efi sha256, original Security2=%r.\n", Status));
+    return EFI_SUCCESS;
+  }
+  return Status;
 }
 STATIC EFI_STATUS WpInstallDonorTrust (VOID)
 {

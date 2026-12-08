@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Always-active J250F UEFI PyUSB super-access client (VID 1209 / PID 8919).
+
+Requires: pip install pyusb (and libusb-package + WinUSB driver on Windows).
+"""
+import argparse
+import pathlib
+import struct
+import sys
+
+VID = 0x1209
+PID = 0x8919
+TIMEOUT_MS = 15000
+PKT_MAX = 512
+
+REQ_PING = 0x80
+REQ_SET_ADDR = 0x81
+REQ_MEM_READ = 0x82
+REQ_MEM_WRITE = 0x83
+REQ_CMD_EXEC = 0x84
+REQ_CMD_READ = 0x85
+REQ_EFI_RESET = 0x86
+REQ_EFI_WRITE = 0x87
+REQ_EFI_EXEC = 0x88
+REQ_SYS_INFO = 0x89
+REQ_REBOOT = 0x8A
+
+
+def open_device(vid: int, pid: int):
+    import usb.core
+    backend = None
+    try:
+        import libusb_package
+        backend = libusb_package.get_libusb1_backend()
+    except ImportError:
+        pass
+    dev = usb.core.find(idVendor=vid, idProduct=pid, backend=backend)
+    if dev is None:
+        raise SystemExit(f"J250F PyUSB device ({vid:04x}:{pid:04x}) not found.")
+    try:
+        dev.set_configuration(1)
+    except Exception:
+        pass
+    return dev
+
+
+def ctrl_in(dev, req: int, length: int, value: int = 0, index: int = 0) -> bytes:
+    return bytes(dev.ctrl_transfer(0xC0, req, value, index, length, timeout=TIMEOUT_MS))
+
+
+def ctrl_out(dev, req: int, data: bytes = b"", value: int = 0, index: int = 0) -> None:
+    dev.ctrl_transfer(0x40, req, value, index, data, timeout=TIMEOUT_MS)
+
+
+def cmd_exec(dev, text: str) -> str:
+    raw = text.encode("ascii", errors="replace")[:511]
+    ctrl_out(dev, REQ_CMD_EXEC, raw)
+    chunks = []
+    while True:
+        pkt = ctrl_in(dev, REQ_CMD_READ, PKT_MAX)
+        if len(pkt) < 4:
+            break
+        rem = struct.unpack("<I", pkt[:4])[0]
+        data = pkt[4:]
+        if data:
+            chunks.append(data)
+        if rem <= len(data) or not data:
+            break
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def mem_read(dev, addr: int, size: int) -> bytes:
+    ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr))
+    out = bytearray()
+    while len(out) < size:
+        n = min(PKT_MAX, size - len(out))
+        out.extend(ctrl_in(dev, REQ_MEM_READ, n))
+    return bytes(out)
+
+
+def mem_write(dev, addr: int, data: bytes) -> None:
+    ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr))
+    for off in range(0, len(data), PKT_MAX):
+        ctrl_out(dev, REQ_MEM_WRITE, data[off:off + PKT_MAX])
+
+
+def run_efi(dev, data: bytes) -> int:
+    ctrl_out(dev, REQ_EFI_RESET)
+    for off in range(0, len(data), PKT_MAX):
+        ctrl_out(dev, REQ_EFI_WRITE, data[off:off + PKT_MAX])
+    res = ctrl_in(dev, REQ_EFI_EXEC, 8)
+    return struct.unpack("<Q", res)[0]
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--vid", type=lambda x: int(x, 0), default=VID)
+    p.add_argument("--pid", type=lambda x: int(x, 0), default=PID)
+    sub = p.add_subparsers(dest="action", required=True)
+
+    sub.add_parser("ping")
+    sub.add_parser("info")
+    sub.add_parser("reboot")
+    sub.add_parser("shell")
+
+    mr = sub.add_parser("mem-read")
+    mr.add_argument("addr", type=lambda x: int(x, 0))
+    mr.add_argument("size", type=lambda x: int(x, 0))
+    mr.add_argument("--out", type=pathlib.Path)
+
+    mw = sub.add_parser("mem-write")
+    mw.add_argument("addr", type=lambda x: int(x, 0))
+    mw_grp = mw.add_mutually_exclusive_group(required=True)
+    mw_grp.add_argument("--hex")
+    mw_grp.add_argument("--file", type=pathlib.Path)
+
+    cm = sub.add_parser("cmd")
+    cm.add_argument("command", nargs=argparse.REMAINDER)
+
+    re_p = sub.add_parser("run-efi")
+    re_p.add_argument("efi", type=pathlib.Path)
+
+    a = p.parse_args()
+    dev = open_device(a.vid, a.pid)
+
+    if a.action == "ping":
+        pkt = ctrl_in(dev, REQ_PING, 16)
+        magic = pkt[:12].decode("ascii", errors="replace")
+        flags = struct.unpack("<I", pkt[12:16])[0]
+        print(f"magic={magic} flags=0x{flags:08x} (disk={bool(flags&1)} bds={bool(flags&2)})")
+    elif a.action == "info":
+        vals = struct.unpack("<6Q", ctrl_in(dev, REQ_SYS_INFO, 48))
+        names = ("gST", "gBS", "gRT", "ImageHandle", "CursorAddr", "StageSize")
+        for k, v in zip(names, vals):
+            print(f"{k}: 0x{v:016x}")
+    elif a.action == "mem-read":
+        data = mem_read(dev, a.addr, a.size)
+        if a.out:
+            a.out.write_bytes(data)
+            print(f"Wrote {len(data)} bytes to {a.out}")
+        else:
+            for off in range(0, len(data), 16):
+                row = data[off:off + 16]
+                hexpart = " ".join(f"{b:02x}" for b in row)
+                asc = "".join(chr(b) if 32 <= b <= 126 else "." for b in row)
+                print(f"{a.addr + off:08x}: {hexpart:<47}  {asc}")
+    elif a.action == "mem-write":
+        data = bytes.fromhex(a.hex) if a.hex else a.file.read_bytes()
+        mem_write(dev, a.addr, data)
+        print(f"Wrote {len(data)} bytes to 0x{a.addr:08x}")
+    elif a.action == "cmd":
+        print(cmd_exec(dev, " ".join(a.command)), end="")
+    elif a.action == "run-efi":
+        status = run_efi(dev, a.efi.read_bytes())
+        print(f"EFI_STATUS: 0x{status:016x}")
+    elif a.action == "reboot":
+        ctrl_out(dev, REQ_REBOOT)
+        print("Reboot requested.")
+    elif a.action == "shell":
+        while True:
+            try:
+                line = input("j250f-pyusb> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not line:
+                continue
+            if line in ("quit", "exit"):
+                break
+            print(cmd_exec(dev, line), end="")
+
+
+if __name__ == "__main__":
+    main()
