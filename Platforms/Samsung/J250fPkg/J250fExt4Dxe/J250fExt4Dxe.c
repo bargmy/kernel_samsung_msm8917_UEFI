@@ -79,25 +79,13 @@ STATIC EFI_STATUS NewFile (EXT4_VOLUME *V, UINT32 Inode,
   return EFI_SUCCESS;
 }
 
-STATIC UINT32 FindWin81RootInode (EXT4_VOLUME *V) {
-  STATIC CONST CHAR16 * CONST Parts[] = { L"media", L"0", L"win81rt_recovery" };
-  EXT4_NODE Node;
-  UINT32 Id = 2;
-  UINTN I;
-  for (I = 0; I < 3; I++) {
-    if (EFI_ERROR(Ext4LoadInode(V, Id, &Node))) return 2;
-    if (EFI_ERROR(Ext4Lookup(V, &Node, Parts[I], &Id))) return 2;
-  }
-  return Id;
-}
-
 STATIC EFI_STATUS EFIAPI OpenVolume (EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *This,
                                      EFI_FILE_PROTOCOL **Root) {
   EXT4_VOLUME *V;
   if (!This || !Root) return EFI_INVALID_PARAMETER;
   V = (EXT4_VOLUME *)((UINT8 *)This - OFFSET_OF(EXT4_VOLUME, Simple));
   if (V->Signature != EXT4_SIGNATURE) return EFI_INVALID_PARAMETER;
-  return NewFile(V, FindWin81RootInode(V), L"\\", Root);
+  return NewFile(V, 2, L"\\", Root);
 }
 
 STATIC EFI_STATUS EFIAPI FileOpen (EFI_FILE_PROTOCOL *This,
@@ -120,10 +108,9 @@ STATIC EFI_STATUS EFIAPI FileOpen (EFI_FILE_PROTOCOL *This,
   if (V->Signature != EXT4_SIGNATURE) return EFI_INVALID_PARAMETER;
   P = Path;
   if (*P == L'\\' || *P == L'/') {
-    UINT32 RootId = FindWin81RootInode(V);
-    Status = Ext4LoadInode(V, RootId, &Current);
+    Status = Ext4LoadInode(V, 2, &Current);
     if (EFI_ERROR(Status)) return Status;
-    Id = RootId;
+    Id = 2;
   } else {
     Current = Base->Node;
     Id = Current.Number;

@@ -240,9 +240,9 @@ STATIC EFI_GUID mWin81ReadyGuid = {
 **/
 EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot (VOID) {
   STATIC CONST CHAR16 * CONST Candidates[] = {
+    L"\\efi\\boot\\bootarm.efi",
     L"\\media\\0\\win81rt_recovery\\efi\\boot\\bootarm.efi",
-    L"\\win81rt_recovery\\efi\\boot\\bootarm.efi",
-    L"\\efi\\boot\\bootarm.efi"
+    L"\\win81rt_recovery\\efi\\boot\\bootarm.efi"
   };
   STATIC CONST CHAR16 Description[] = L"Windows 8.1 RT Recovery";
   EFI_HANDLE *Handles = NULL;

@@ -15,6 +15,7 @@
   J250fPyUsbSuper.c
   J250fAdbShell.c
   J250fExt4Commands.c
+  J250fIsoVirtualDisk.c
   J250fWpIsolated.c
   J250fWpPrivate.c
   J250fTextLogDxe.c
