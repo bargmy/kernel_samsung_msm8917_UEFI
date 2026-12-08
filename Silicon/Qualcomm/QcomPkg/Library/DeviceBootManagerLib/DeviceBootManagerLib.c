@@ -1024,17 +1024,17 @@ DeviceBootManagerAfterConsole (
         if (!EFI_ERROR(gBS->LocateHandleBuffer(ByProtocol,
                                                &gEfiSimpleFileSystemProtocolGuid,
                                                NULL, &FsCount, &FsHandles))) {
-          for (I = 0; I < FsCount; I++) {
-            EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
-            EFI_FILE_PROTOCOL *Root = NULL;
-            if (EFI_ERROR(gBS->HandleProtocol(FsHandles[I],
-                                            &gEfiSimpleFileSystemProtocolGuid,
-                                            (VOID **)&Fs)) || Fs == NULL)
-              continue;
-            if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
-              continue;
-            for (J = 0; J < sizeof(Win81Paths)/sizeof(Win81Paths[0]); J++) {
+          for (J = 0; J < sizeof(Win81Paths)/sizeof(Win81Paths[0]); J++) {
+            for (I = 0; I < FsCount; I++) {
+              EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+              EFI_FILE_PROTOCOL *Root = NULL;
               EFI_FILE_PROTOCOL *File = NULL;
+              if (EFI_ERROR(gBS->HandleProtocol(FsHandles[I],
+                                              &gEfiSimpleFileSystemProtocolGuid,
+                                              (VOID **)&Fs)) || Fs == NULL)
+                continue;
+              if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
+                continue;
               if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16 *)Win81Paths[J],
                                         EFI_FILE_MODE_READ, 0)) && File != NULL) {
                 EFI_DEVICE_PATH_PROTOCOL *Dp;
@@ -1066,8 +1066,8 @@ DeviceBootManagerAfterConsole (
                 gBS->FreePool(FsHandles);
                 goto Win81Done;
               }
+              Root->Close(Root);
             }
-            Root->Close(Root);
           }
           gBS->FreePool(FsHandles);
         }

@@ -264,26 +264,25 @@ EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot (VOID) {
                                    NULL, &Count, &Handles);
   if (EFI_ERROR(Status) || Count == 0) return EFI_NOT_FOUND;
 
-  for (I = 0; I < Count && FoundFs == NULL; I++) {
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
-    EFI_FILE_PROTOCOL *Root = NULL;
-    if (EFI_ERROR(gBS->HandleProtocol(Handles[I],
-                                    &gEfiSimpleFileSystemProtocolGuid,
-                                    (VOID **)&Fs)) || Fs == NULL)
-      continue;
-    if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
-      continue;
-    for (J = 0; J < sizeof(Candidates) / sizeof(Candidates[0]); J++) {
+  for (J = 0; J < sizeof(Candidates) / sizeof(Candidates[0]) && FoundFs == NULL; J++) {
+    for (I = 0; I < Count && FoundFs == NULL; I++) {
+      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+      EFI_FILE_PROTOCOL *Root = NULL;
       EFI_FILE_PROTOCOL *File = NULL;
+      if (EFI_ERROR(gBS->HandleProtocol(Handles[I],
+                                      &gEfiSimpleFileSystemProtocolGuid,
+                                      (VOID **)&Fs)) || Fs == NULL)
+        continue;
+      if (EFI_ERROR(Fs->OpenVolume(Fs, &Root)) || Root == NULL)
+        continue;
       if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16 *)Candidates[J],
                                 EFI_FILE_MODE_READ, 0)) && File != NULL) {
         File->Close(File);
         FoundFs = Handles[I];
         FoundPath = Candidates[J];
-        break;
       }
+      Root->Close(Root);
     }
-    Root->Close(Root);
   }
   gBS->FreePool(Handles);
   if (FoundFs == NULL || FoundPath == NULL) return EFI_NOT_FOUND;
