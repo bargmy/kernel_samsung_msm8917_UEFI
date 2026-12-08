@@ -13,7 +13,13 @@ STATIC EFI_IMAGE_START mStart;
 STATIC EFI_EXIT_BOOT_SERVICES mExit;
 STATIC EFI_RESET_SYSTEM mReset;
 STATIC EFI_GET_MEMORY_MAP mGetMemMap;
+STATIC EFI_LOCATE_PROTOCOL mLocateProto;
+STATIC EFI_HANDLE_PROTOCOL mHandleProto;
+STATIC EFI_WAIT_FOR_EVENT mWaitEvent;
 STATIC UINT32 mMemMapCalls;
+STATIC UINT32 mLocateCalls;
+STATIC UINT32 mHandleCalls;
+STATIC UINT32 mWaitCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -127,7 +133,7 @@ STATIC EFI_STATUS EFIAPI TraceGetMemMap(
   OUT UINT32 *DescriptorVersion) {
   EFI_STATUS Status = mGetMemMap(MemoryMapSize, MemoryMap, MapKey,
                                  DescriptorSize, DescriptorVersion);
-  if (mInstalled && mReadySeen && !mLogging && mMemMapCalls < 3) {
+  if (mInstalled && mReadySeen && !mLogging && mMemMapCalls < 8) {
     mLogging = TRUE;
     mMemMapCalls++;
     HANDOFF_MESSAGE("[WP81 HANDOFF] GetMemoryMap #%u status=%r size=%u\r\n",
@@ -135,6 +141,44 @@ STATIC EFI_STATUS EFIAPI TraceGetMemMap(
     mLogging = FALSE;
   }
   return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceLocateProto(
+  IN EFI_GUID *Protocol, IN VOID *Registration, OUT VOID **Interface) {
+  EFI_STATUS Status = mLocateProto(Protocol, Registration, Interface);
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mLocateCalls < 12) {
+    mLogging = TRUE;
+    mLocateCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] LocateProto #%u %g -> %r\r\n",
+                    mLocateCalls, Protocol, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceHandleProto(
+  IN EFI_HANDLE Handle, IN EFI_GUID *Protocol, OUT VOID **Interface) {
+  EFI_STATUS Status = mHandleProto(Handle, Protocol, Interface);
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mHandleCalls < 12) {
+    mLogging = TRUE;
+    mHandleCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] HandleProto #%u %g -> %r\r\n",
+                    mHandleCalls, Protocol, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceWaitEvent(
+  IN UINTN NumberOfEvents, IN EFI_EVENT *Event, OUT UINTN *Index) {
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mWaitCalls < 4) {
+    mLogging = TRUE;
+    mWaitCalls++;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] WaitForEvent #%u count=%u\r\n",
+                    mWaitCalls, (UINT32)NumberOfEvents);
+    mLogging = FALSE;
+  }
+  return mWaitEvent(NumberOfEvents, Event, Index);
 }
 
 STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
@@ -156,15 +200,24 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mLoad = gBS->LoadImage; mStart = gBS->StartImage;
   mExit = gBS->ExitBootServices; mReset = gRT->ResetSystem;
   mGetMemMap = gBS->GetMemoryMap; mMemMapCalls = 0;
+  mLocateProto = gBS->LocateProtocol; mLocateCalls = 0;
+  mHandleProto = gBS->HandleProtocol; mHandleCalls = 0;
+  mWaitEvent = gBS->WaitForEvent; mWaitCalls = 0;
   gBS->LoadImage = TraceLoad; gBS->StartImage = TraceStart;
   gBS->ExitBootServices = TraceExit; gRT->ResetSystem = TraceReset;
   gBS->GetMemoryMap = TraceGetMemMap;
+  gBS->LocateProtocol = TraceLocateProto;
+  gBS->HandleProtocol = TraceHandleProto;
+  gBS->WaitForEvent = TraceWaitEvent;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
     gBS->LoadImage = mLoad; gBS->StartImage = mStart;
     gBS->ExitBootServices = mExit; gRT->ResetSystem = mReset;
     gBS->GetMemoryMap = mGetMemMap;
+    gBS->LocateProtocol = mLocateProto;
+    gBS->HandleProtocol = mHandleProto;
+    gBS->WaitForEvent = mWaitEvent;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -183,6 +236,9 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->StartImage == TraceStart) { gBS->StartImage = mStart; BsChanged = TRUE; }
   if (gBS->ExitBootServices == TraceExit) { gBS->ExitBootServices = mExit; BsChanged = TRUE; }
   if (gBS->GetMemoryMap == TraceGetMemMap) { gBS->GetMemoryMap = mGetMemMap; BsChanged = TRUE; }
+  if (gBS->LocateProtocol == TraceLocateProto) { gBS->LocateProtocol = mLocateProto; BsChanged = TRUE; }
+  if (gBS->HandleProtocol == TraceHandleProto) { gBS->HandleProtocol = mHandleProto; BsChanged = TRUE; }
+  if (gBS->WaitForEvent == TraceWaitEvent) { gBS->WaitForEvent = mWaitEvent; BsChanged = TRUE; }
   if (gRT->ResetSystem == TraceReset) { gRT->ResetSystem = mReset; RtChanged = TRUE; }
   if (BsChanged) (VOID)Crc(&gBS->Hdr);
   if (RtChanged) (VOID)Crc(&gRT->Hdr);
