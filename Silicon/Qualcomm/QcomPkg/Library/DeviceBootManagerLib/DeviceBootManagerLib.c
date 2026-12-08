@@ -991,7 +991,22 @@ DeviceBootManagerBeforeConsole (
   Such as:
 **/
 STATIC EFI_INPUT_READ_KEY mOrigReadKeyStroke = NULL;
+STATIC EFI_CHECK_EVENT mOrigCheckEvent = NULL;
 STATIC BOOLEAN mFakeKeySent = FALSE;
+
+STATIC EFI_STATUS EFIAPI Win81AutoCheckEvent (
+  IN EFI_EVENT Event
+  )
+{
+  if (!mFakeKeySent && gST != NULL && gST->ConIn != NULL &&
+      Event == gST->ConIn->WaitForKey) {
+    return EFI_SUCCESS;
+  }
+  if (mOrigCheckEvent != NULL) {
+    return mOrigCheckEvent(Event);
+  }
+  return EFI_NOT_READY;
+}
 
 STATIC EFI_STATUS EFIAPI Win81AutoReadKeyStroke (
   IN EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This,
@@ -1112,8 +1127,10 @@ DeviceBootManagerAfterConsole (
                         gST->ConIn->ReadKeyStroke != NULL &&
                         mOrigReadKeyStroke == NULL) {
                       mOrigReadKeyStroke = gST->ConIn->ReadKeyStroke;
+                      mOrigCheckEvent = gBS->CheckEvent;
                       mFakeKeySent = FALSE;
                       gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
+                      gBS->CheckEvent = Win81AutoCheckEvent;
                     }
                     if (gST != NULL && gST->ConOut != NULL) {
                       Print(L"[WIN81] StartImage ENTER...\r\n");
@@ -1125,7 +1142,9 @@ DeviceBootManagerAfterConsole (
                     if (gST != NULL && gST->ConIn != NULL &&
                         mOrigReadKeyStroke != NULL) {
                       gST->ConIn->ReadKeyStroke = mOrigReadKeyStroke;
+                      gBS->CheckEvent = mOrigCheckEvent;
                       mOrigReadKeyStroke = NULL;
+                      mOrigCheckEvent = NULL;
                     }
                     mWin81StartStatus = StartSt;
                   }
