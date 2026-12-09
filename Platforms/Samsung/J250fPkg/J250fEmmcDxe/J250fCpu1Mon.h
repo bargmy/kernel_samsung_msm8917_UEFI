@@ -100,4 +100,10 @@ J250fCpu1MonSetKernelBase (
   IN UINT32  KernelBase
   );
 
+VOID
+EFIAPI
+J250fCpu1MonPatchBugCheck (
+  IN UINT32  KernelBase
+  );
+
 #endif

@@ -177,6 +177,9 @@ def main() -> None:
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
     sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
 
+    cb = sub.add_parser("cpu1-bugcheck", help="read captured KeBugCheckEx context at kbase+0x1DF780")
+    cb.add_argument("kbase", type=lambda x: int(x, 0))
+
     cp = sub.add_parser("cpu1-peek", help="read 32-bit word via CPU1 monitor")
     cp.add_argument("addr", type=lambda x: int(x, 0))
 
@@ -286,6 +289,13 @@ def main() -> None:
                     t, tag, a0, a1, a2, a3 = struct.unpack("<6I", raw[i * 24:(i + 1) * 24])
                     tag_s = tag.to_bytes(4, "little").decode("ascii", errors="replace")
                     print(f"[CPU1LOG] #{i} t=0x{t:08x} {tag_s} a0={a0:08x} a1={a1:08x} a2={a2:08x} a3={a3:08x}")
+    elif a.action == "cpu1-bugcheck":
+        vals = struct.unpack("<12I", mem_read(dev, a.kbase + 0x1DF780, 48))
+        print(
+            f"code=0x{vals[0]:08x} args={vals[1]:08x},{vals[2]:08x},{vals[3]:08x},{vals[4]:08x}\n"
+            f"lr={vals[5]:08x} sp={vals[6]:08x} cpsr={vals[7]:08x}\n"
+            f"dfsr={vals[8]:08x} dfar={vals[9]:08x} ifsr={vals[10]:08x} ifar={vals[11]:08x}"
+        )
     elif a.action == "shell":
         while True:
             try:

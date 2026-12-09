@@ -198,6 +198,7 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     }
     if (KernelBase != 0) {
       J250fCpu1MonSetKernelBase(KernelBase);
+      J250fCpu1MonPatchBugCheck(KernelBase);
       HANDOFF_MESSAGE("[WINDOWS BUGCHECK] kernel found at %08x\r\n", KernelBase);
       HANDOFF_MESSAGE("[WINDOWS KERNEL] before handoff loader=%08x cpus=%u ticks=%08x range=%08x process=%08x\r\n",
         J250F_WIN81_KERNEL_WORD(KernelBase, J250F_WIN81_KE_LOADER_BLOCK_RVA),
