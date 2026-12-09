@@ -58,8 +58,8 @@ def ctrl_out(dev, req: int, data: bytes = b"", value: int = 0, index: int = 0) -
 
 
 def job_status(dev):
-    pkt = ctrl_in(dev, REQ_JOB_STATUS, 32)
-    state, jtype, hb, cmd_len, last_st, flags = struct.unpack("<4I2Q", pkt)
+    pkt = ctrl_in(dev, REQ_JOB_STATUS, 56)
+    state, jtype, hb, cmd_len, timer_cnt, poll_cnt, ebs_cnt, _, last_st, flags, last_poll_st = struct.unpack("<8I3Q", pkt)
     return {
         "state": state,
         "state_name": JOB_STATES.get(state, str(state)),
@@ -67,8 +67,12 @@ def job_status(dev):
         "type_name": JOB_TYPES.get(jtype, str(jtype)),
         "heartbeat": hb,
         "cmd_len": cmd_len,
+        "timer_callbacks": timer_cnt,
+        "usb_polls": poll_cnt,
+        "ebs_attempts": ebs_cnt,
         "last_status": last_st,
         "flags": flags,
+        "last_poll_status": last_poll_st,
     }
 
 
@@ -185,8 +189,10 @@ def main() -> None:
         st = job_status(dev)
         print(
             f"state={st['state_name']} type={st['type_name']} "
-            f"heartbeat={st['heartbeat']} cmd_len={st['cmd_len']} "
-            f"last_status=0x{st['last_status']:016x} flags=0x{st['flags']:08x}"
+            f"heartbeat={st['heartbeat']} timer_callbacks={st['timer_callbacks']} "
+            f"usb_polls={st['usb_polls']} ebs_attempts={st['ebs_attempts']} "
+            f"cmd_len={st['cmd_len']} last_status=0x{st['last_status']:016x} "
+            f"last_poll_status=0x{st['last_poll_status']:016x} flags=0x{st['flags']:08x}"
         )
     elif a.action == "mem-read":
         data = mem_read(dev, a.addr, a.size)

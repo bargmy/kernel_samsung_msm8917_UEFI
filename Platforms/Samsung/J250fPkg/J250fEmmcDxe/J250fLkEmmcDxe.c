@@ -36,8 +36,9 @@ extern VOID EFIAPI J250fHandoffTraceStop(VOID);
 extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbTick(VOID);
+extern VOID EFIAPI J250fPyUsbRecordTimer(VOID);
+extern VOID EFIAPI J250fPyUsbRecordPoll(EFI_STATUS PollStatus);
 extern VOID EFIAPI J250fPyUsbProcessJob(VOID);
-extern BOOLEAN EFIAPI J250fPyUsbHoldRequested(VOID);
 extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
 extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINTN);
 
@@ -49,22 +50,30 @@ STATIC EFI_GUID mPyUsbPollProtocolGuid = {
 };
 
 STATIC VOID EFIAPI PyUsbPollDirect(VOID) {
+  EFI_STATUS PollSt;
   if (mUsbPollBusy) return;
   mUsbPollBusy = TRUE;
   J250fPyUsbTick();
-  (VOID)J250fUsbGadgetPoll();
+  PollSt = J250fUsbGadgetPoll();
+  J250fPyUsbRecordPoll(PollSt);
   mUsbPollBusy = FALSE;
 }
 
 STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
   (VOID)Event;
   (VOID)Context;
+  J250fPyUsbRecordTimer();
   PyUsbPollDirect();
 }
 
 STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  CHAR8 Msg[96];
+  UINTN Len;
   (VOID)Event;
   (VOID)Context;
+  Len = AsciiSPrint(Msg, sizeof(Msg), "[USB] ExitBootServices callback: stopping gadget\r\n");
+  SerialPortWrite((UINT8 *)Msg, Len);
+  J250fRamLogWrite(Msg, Len);
   if (mUsbTimerEvent != NULL) {
     (VOID)gBS->SetTimer(mUsbTimerEvent, TimerCancel, 0);
     (VOID)gBS->CloseEvent(mUsbTimerEvent);
@@ -345,22 +354,9 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     J250fRamLogMarker(2, !EFI_ERROR(BootStatus));
     if (!EFI_ERROR(BootStatus)) {
       EFI_STATUS TraceStatus = J250fHandoffTraceInstall();
-      UINTN W;
       Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] handoff trace install: %r\r\n",TraceStatus);
       J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
-      for (W = 0; W < 5000 && !J250fPyUsbHoldRequested(); ++W) {
-        PyUsbPollDirect();
-        J250fPyUsbProcessJob();
-        gBS->Stall(1000);
-      }
-      if (J250fPyUsbHoldRequested()) {
-        while (!J250fAdbShellExitRequested()) {
-          PyUsbPollDirect();
-          J250fPyUsbProcessJob();
-          gBS->Stall(1000);
-        }
-      }
       return EFI_SUCCESS;
     }
     J250fPyUsbSetFlags(0x1U);

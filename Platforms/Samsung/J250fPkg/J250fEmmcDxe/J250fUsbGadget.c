@@ -173,6 +173,16 @@ STATIC EFI_STATUS WaitMask(UINTN Offset, UINT32 Mask, UINT32 Expected,
   }
   return EFI_TIMEOUT;
 }
+/* Non-blocking fast spin for TPL_NOTIFY polling (no Stall). */
+STATIC EFI_STATUS WaitMaskFast(UINTN Offset, UINT32 Mask, UINT32 Expected) {
+  UINT32 I;
+  for (I = 0; I < 64u; ++I) {
+    if ((R(Offset) & Mask) == Expected)
+      return EFI_SUCCESS;
+    MemoryFence();
+  }
+  return EFI_TIMEOUT;
+}
 STATIC VOID SetupHeads(VOID) {
   ZeroMem(mQh, 2048);
   mQh[0].Config = (64u << 16) | QH_IOS | QH_ZLT;
@@ -206,7 +216,7 @@ STATIC EFI_STATUS Prime(UINT32 Bit, USB_TD *Td, USB_QH *Qh, UINTN Length) {
   Flush(Td, sizeof(*Td));
   Flush(Qh, sizeof(*Qh));
   W(EPPRIME, Bit);
-  return WaitMask(EPPRIME, Bit, 0, 10000);
+  return WaitMaskFast(EPPRIME, Bit, 0);
 }
 STATIC EFI_STATUS SendIn(UINTN Length, BOOLEAN StatusOut) {
   EFI_STATUS S = Prime(TX0, mTdIn, &mQh[1], Length);
@@ -245,7 +255,7 @@ STATIC VOID HandleSetup(VOID) {
   W(SETUPSTAT, RX0);
   /* New SETUP cancels the previous control transfer. */
   W(EPFLUSH, TX0 | RX0);
-  if (EFI_ERROR(WaitMask(EPFLUSH, TX0 | RX0, 0, 10000))) {
+  if (EFI_ERROR(WaitMaskFast(EPFLUSH, TX0 | RX0, 0))) {
     StallEp0();
     return;
   }
@@ -495,7 +505,7 @@ EFI_STATUS J250fUsbGadgetPoll(VOID) {
     W(EPCOMPLETE, R(EPCOMPLETE));
     W(SETUPSTAT, R(SETUPSTAT));
     W(EPFLUSH, 0xffffffffu);
-    if (EFI_ERROR(WaitMask(EPFLUSH, 0xffffffffu, 0, 10000)))
+    if (EFI_ERROR(WaitMaskFast(EPFLUSH, 0xffffffffu, 0)))
       return EFI_TIMEOUT;
     SetupHeads();
   }
@@ -591,13 +601,13 @@ STATIC EFI_STATUS BulkPrime(BOOLEAN In, CONST UINT8 *Data, UINTN Length) {
   Q->Info = 0;
   Flush(Q, sizeof(*Q));
   W(EPPRIME, In ? TX1 : RX1);
-  return WaitMask(EPPRIME, In ? TX1 : RX1, 0, 10000);
+  return WaitMaskFast(EPPRIME, In ? TX1 : RX1, 0);
 }
 STATIC EFI_STATUS BulkConfigure(VOID) {
   UINT32 Mps = (((R(PORTSC) >> 26) & 3u) == 2u) ? 512 : 64;
   EFI_STATUS S;
   W(EPFLUSH, RX1 | TX1);
-  S = WaitMask(EPFLUSH, RX1 | TX1, 0, 10000);
+  S = WaitMaskFast(EPFLUSH, RX1 | TX1, 0);
   if (EFI_ERROR(S))
     return S;
   W(EPCOMPLETE, RX1 | TX1);

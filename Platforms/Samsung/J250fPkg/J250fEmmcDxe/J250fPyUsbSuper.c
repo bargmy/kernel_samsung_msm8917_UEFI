@@ -40,7 +40,10 @@ STATIC volatile UINT32 mJobState = JOB_IDLE;
 STATIC volatile UINT32 mJobType = JOB_NONE;
 STATIC EFI_STATUS mLastStatus = EFI_SUCCESS;
 STATIC UINT32 mHeartbeat = 0;
-STATIC BOOLEAN mHoldLoop = FALSE;
+STATIC UINT32 mTimerCount = 0;
+STATIC UINT32 mPollCount = 0;
+STATIC UINT32 mEbsAttempts = 0;
+STATIC EFI_STATUS mLastPollStatus = EFI_SUCCESS;
 
 VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags) {
   mParentHandle = ImageHandle;
@@ -55,8 +58,17 @@ VOID EFIAPI J250fPyUsbTick(VOID) {
   mHeartbeat++;
 }
 
-BOOLEAN EFIAPI J250fPyUsbHoldRequested(VOID) {
-  return mHoldLoop;
+VOID EFIAPI J250fPyUsbRecordTimer(VOID) {
+  mTimerCount++;
+}
+
+VOID EFIAPI J250fPyUsbRecordPoll(EFI_STATUS PollStatus) {
+  mPollCount++;
+  mLastPollStatus = PollStatus;
+}
+
+VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {
+  mEbsAttempts++;
 }
 
 VOID EFIAPI J250fPyUsbProcessJob(VOID) {
@@ -106,9 +118,6 @@ EFI_STATUS EFIAPI J250fPyUsbIn(
 
   if (Request >= 0x70 && Request <= 0x72) {
     return J250fUsbDiagCommand(Request, Value, Index, Output, Length);
-  }
-  if (Request >= 0x80 && Request <= 0x8B) {
-    mHoldLoop = TRUE;
   }
 
   switch (Request) {
@@ -172,19 +181,24 @@ EFI_STATUS EFIAPI J250fPyUsbIn(
     *Length = sizeof(Info);
     return EFI_SUCCESS;
   }
-  case 0x8B: { /* JOB_STATUS: [state, type, heartbeat, cmdLen, lastStatus, flags] */
-    UINT32 Head[4];
-    UINT64 Tail[2];
-    if (MaxLen < 32) return EFI_BUFFER_TOO_SMALL;
+  case 0x8B: { /* JOB_STATUS: [state, type, hb, cmdLen, timerCnt, pollCnt, ebsCnt, resv, lastSt, flags, lastPollSt] */
+    UINT32 Head[8];
+    UINT64 Tail[3];
+    if (MaxLen < 56) return EFI_BUFFER_TOO_SMALL;
     Head[0] = mJobState;
     Head[1] = mJobType;
     Head[2] = mHeartbeat;
     Head[3] = (UINT32)mCmdLen;
+    Head[4] = mTimerCount;
+    Head[5] = mPollCount;
+    Head[6] = mEbsAttempts;
+    Head[7] = 0;
     Tail[0] = (UINT64)mLastStatus;
     Tail[1] = (UINT64)mStatusFlags;
+    Tail[2] = (UINT64)mLastPollStatus;
     CopyMem(Output, Head, sizeof(Head));
     CopyMem((UINT8 *)Output + sizeof(Head), Tail, sizeof(Tail));
-    *Length = 32;
+    *Length = 56;
     return EFI_SUCCESS;
   }
   default:
@@ -197,9 +211,6 @@ EFI_STATUS EFIAPI J250fPyUsbOut(
 {
   (VOID)Value;
   (VOID)Index;
-  if (Request >= 0x80 && Request <= 0x8B) {
-    mHoldLoop = TRUE;
-  }
 
   switch (Request) {
   case 0x81: { /* SET_ADDR: 8-byte little-endian address */

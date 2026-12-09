@@ -41,6 +41,7 @@ STATIC EFI_GUID mPyUsbPollGuid = {
 };
 typedef VOID (EFIAPI *PYUSB_POLL_FN)(VOID);
 STATIC PYUSB_POLL_FN mPyUsbPoll = NULL;
+extern VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID);
 
 STATIC VOID PollUsbSafe(VOID) {
   if (mPyUsbPoll == NULL) {
@@ -113,6 +114,7 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
+  J250fPyUsbRecordEbsAttempt();
   if (Trace) {
     mLogging = TRUE;
     /* The existing logger flush uses no pool/page allocation. Never log after
