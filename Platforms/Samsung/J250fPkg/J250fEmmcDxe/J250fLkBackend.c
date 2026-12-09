@@ -115,6 +115,15 @@ STATIC EFI_STATUS EFIAPI ReadMmc (VOID *Device, EFI_LBA Lba,
   while (Count) {
     UINT32 Chunk=(Count>128u)?128u:(UINT32)Count;
     int Result=j250f_read_blocks(&mHost,(UINT32)Lba,Chunk,Dst);
+    if (Result!=J250F_OK && mHost.frequency_hz==J250F_XO_CLOCK_HZ) {
+      DEBUG((DEBUG_WARN,"J250F eMMC: retrying read at 400 kHz after transfer error %d\n",Result));
+      Result=j250f_set_frequency(&mHost,J250F_IDENT_CLOCK_HZ);
+      if (Result==J250F_OK) {
+        Result=j250f_read_blocks(&mHost,(UINT32)Lba,Chunk,Dst);
+      } else {
+        mHost.card_ready=0;
+      }
+    }
     if (Result!=J250F_OK) {
       DEBUG((DEBUG_ERROR,"J250F eMMC: read LBA=%Lu count=%u status=%d IRQ=0x%x R1=0x%x\n",
              (UINT64)Lba,Chunk,Result,mHost.last_interrupt,mHost.last_r1));
@@ -200,6 +209,17 @@ EFI_STATUS EFIAPI J250fLkBoardOpen(OUT J250F_LK_DISK *Disk) {
   }
   DEBUG((DEBUG_INFO,"J250F eMMC: identified %u x 512; sector0=%02x %02x GPT/MBR signature=%02x%02x\n",
     mHost.capacity_sectors, Sector0[0],Sector0[1],Sector0[511],Sector0[510]));
+  Result=j250f_enable_xo_transfer_clock(&mHost);
+  if (Result!=J250F_OK) {
+    DEBUG((DEBUG_ERROR,"J250F eMMC: transfer clock verification failed: %d\n",Result));
+    return Result==J250F_E_TIMEOUT?EFI_TIMEOUT:EFI_DEVICE_ERROR;
+  }
+  {
+    CHAR8 Text[96];
+    UINTN Len=AsciiSPrint(Text,sizeof(Text),
+      "J250F eMMC: verified one-bit transfer clock %u Hz\r\n",mHost.frequency_hz);
+    SerialPortWrite((UINT8*)Text,Len);
+  }
   Disk->Device=&mHost;
   Disk->NumberOfBlocks=mHost.capacity_sectors;
   Disk->BlockSize=J250F_BLOCK_SIZE;

@@ -30,6 +30,8 @@ extern "C" {
 #define J250F_VDD_UV       UINT32_C(2900000)
 #define J250F_VQMMC_UV     UINT32_C(1800000)
 #define J250F_BLOCK_SIZE    512u
+#define J250F_IDENT_CLOCK_HZ 400000u
+#define J250F_XO_CLOCK_HZ 19200000u
 
 /* All callbacks mandatory. MMIO offsets are relative to a mapped HC or CORE
  * aperture, and implementations MUST use uncached device mappings and a DMB
@@ -119,6 +121,7 @@ int j250f_init_host(j250f_emmc *h, const j250f_ops *ops, void *context);
 int j250f_init_card(j250f_emmc *h);
 int j250f_identify_card(j250f_emmc *h);
 int j250f_read_blocks(j250f_emmc *h, uint32_t sector, uint32_t count, void *buf);
+int j250f_enable_xo_transfer_clock(j250f_emmc *h);
 /* Private platform log primitive; does not enable public BlockIo writes. */
 int j250f_log_write_sector(j250f_emmc *h, uint32_t sector, const void *buffer);
 /* Explicitly opt in to writing: zero by default to prevent accidents. */

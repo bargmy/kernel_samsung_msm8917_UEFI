@@ -27,7 +27,7 @@ STATIC EFI_STATUS EFIAPI SetRails (J250F_EMMC_POWER_PROTOCOL *This,
 }
 STATIC EFI_STATUS EFIAPI GpllReady (J250F_EMMC_POWER_PROTOCOL *This)
 {
-  // This recognition build intentionally uses only XO-derived 400kHz.
+  // The eMMC runs from the XO clock for identification and transfers.
   // No fake success for PLL/regulator voting that is not implemented.
   return EFI_UNSUPPORTED;
 }

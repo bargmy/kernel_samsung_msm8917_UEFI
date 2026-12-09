@@ -167,7 +167,8 @@ int j250f_set_frequency(j250f_emmc *h,uint32_t hz)
     uint32_t vendor;
     int r;
     if (!h || !h->io.set_clock_hz || hz>50000000u ||
-        (hz && hz!=144000u && hz!=400000u && hz!=20000000u && hz!=25000000u))
+        (hz && hz!=144000u && hz!=J250F_IDENT_CLOCK_HZ && hz!=J250F_XO_CLOCK_HZ &&
+         hz!=20000000u && hz!=25000000u))
         return J250F_E_ARGUMENT;
     /* Disable the card clock before changing Qualcomm root frequency. */
     w16(h,J250F_REGION_HC,HC_CLOCK,0);
@@ -428,7 +429,7 @@ int j250f_init_host(j250f_emmc *h,const j250f_ops *ops,void *context)
     h->context=context;
     h->last_command=255;
     /* Keep the clock running while resetting the Qualcomm core. */
-    rc=h->io.set_clock_hz(context,400000);
+    rc=h->io.set_clock_hz(context,J250F_IDENT_CLOCK_HZ);
     if(rc) return J250F_E_IO;
     /* Vendor-specific Qualcomm initialization in Samsung probe(). */
     w32(h,J250F_REGION_HC,HC_VENDOR_SPEC,0xA1Cu);
@@ -456,7 +457,7 @@ int j250f_init_host(j250f_emmc *h,const j250f_ops *ops,void *context)
     w32(h,J250F_REGION_HC,HC_INT_ENABLE,INT_ALL);
     w32(h,J250F_REGION_HC,HC_SIGNAL_ENABLE,0); /* polling */
     w8(h,J250F_REGION_HC,HC_TIMEOUT,0x0E);
-    rc=j250f_set_frequency(h,400000);
+    rc=j250f_set_frequency(h,J250F_IDENT_CLOCK_HZ);
     if(rc) return rc;
     /* VDD card supply is 2.9V (SDHCI 3.0V encoding = 0x0C);
      * VQMMC signalling is separately fixed at 1.8V via PM8917 L5. */
@@ -522,9 +523,8 @@ int j250f_init_card(j250f_emmc *h)
          * for old MMC cards, which are not the target eMMC. */
         return J250F_E_UNSUPPORTED;
     }
-    /* Recognition-first integration: keep one-bit, 400kHz mode. No CMD6,
-     * partition switching, or GPLL0 vote is needed for CID/capacity/read access.
-     * Refuse a hardware partition rather than silently changing selection. */
+    /* Leave the card at the identification clock until transfer mode is
+     * verified. Refuse a hardware partition instead of switching it. */
     if (h->ext_csd[179] & 7u) return J250F_E_UNSUPPORTED;
     h->card_ready=1;
     return J250F_OK;
@@ -545,6 +545,35 @@ int j250f_read_blocks(j250f_emmc *h,uint32_t sector,uint32_t count,void *buf)
         if(rsp & ((1u<<19)|(1u<<22))) return J250F_E_PROTOCOL;
     }
     return J250F_OK;
+}
+
+static int same_sector_data(const uint8_t *reference,const uint8_t *sample,size_t size)
+{
+    unsigned i;
+    for (i=0;i<size;++i)
+        if (sample[i]!=reference[i]) return 0;
+    return 1;
+}
+
+/* Verify the protective MBR and primary GPT sectors at the faster clock.
+ * The existing legacy timing, bus width and oscillator source are retained. */
+int j250f_enable_xo_transfer_clock(j250f_emmc *h)
+{
+    uint8_t reference[2 * J250F_BLOCK_SIZE], sample[sizeof(reference)];
+    int rc;
+    if (!h || !h->card_ready || h->frequency_hz!=J250F_IDENT_CLOCK_HZ)
+        return J250F_E_NOT_READY;
+    rc=j250f_read_blocks(h,0,2,reference);
+    if (rc) return rc;
+    rc=j250f_set_frequency(h,J250F_XO_CLOCK_HZ);
+    if (!rc) rc=j250f_read_blocks(h,0,2,sample);
+    if (!rc && same_sector_data(reference,sample,sizeof(sample))) return J250F_OK;
+
+    rc=j250f_set_frequency(h,J250F_IDENT_CLOCK_HZ);
+    if (!rc) rc=j250f_read_blocks(h,0,2,sample);
+    if (!rc && same_sector_data(reference,sample,sizeof(sample))) return J250F_OK;
+    h->card_ready=0;
+    return rc ? rc : J250F_E_IO;
 }
 
 /* Private log-sector primitive. This deliberately does not alter the public
@@ -575,13 +604,7 @@ int j250f_log_write_sector(j250f_emmc *h,uint32_t sector,const void *buffer)
     if (elapsed>=1000000) return J250F_E_TIMEOUT;
     rc=j250f_read_blocks(h,sector,1,verify);
     if (rc) return rc;
-    {
-        const uint8_t *source=(const uint8_t *)buffer;
-        unsigned i;
-        for (i=0;i<J250F_BLOCK_SIZE;i++)
-            if (verify[i]!=source[i]) return J250F_E_IO;
-    }
-    return J250F_OK;
+    return same_sector_data(buffer,verify,sizeof(verify)) ? J250F_OK : J250F_E_IO;
 }
 
 void j250f_allow_writes(j250f_emmc *h,int allow)

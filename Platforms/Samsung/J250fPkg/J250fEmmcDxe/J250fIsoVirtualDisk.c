@@ -10,10 +10,12 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <J250fRamLog.h>
 
 #define ISO_BLOCK_BYTES 2048U
+#define ISO_TRACE_INTERVAL_BYTES SIZE_4MB
 
 extern EFI_STATUS EFIAPI J250fWpPrivateStageIso(UINT64 *IsoSize);
 extern EFI_STATUS EFIAPI J250fWpPrivateRead(UINT32 Index, UINT64 Offset, UINTN Size, VOID *Out);
@@ -28,6 +30,8 @@ STATIC EFI_HANDLE mIsoHandle = NULL;
 STATIC BOOLEAN mIsoActive = FALSE;
 STATIC BOOLEAN mIsoMounted = FALSE;
 STATIC UINT32 mIsoReadTrace = 0;
+STATIC UINT64 mIsoReadBytes;
+STATIC UINT64 mIsoNextProgress = ISO_TRACE_INTERVAL_BYTES;
 STATIC EFI_BLOCK_IO_MEDIA mIsoMedia;
 STATIC ISO_DEVICE_PATH mIsoPath = {
   {
@@ -40,6 +44,8 @@ STATIC ISO_DEVICE_PATH mIsoPath = {
 VOID EFIAPI J250fIsoResetReadTrace(VOID)
 {
   mIsoReadTrace = 0;
+  mIsoReadBytes = 0;
+  mIsoNextProgress = ISO_TRACE_INTERVAL_BYTES;
 }
 
 STATIC EFI_STATUS EFIAPI IsoReset(
@@ -56,6 +62,7 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
 {
   EFI_STATUS Status;
   BOOLEAN Trace;
+  UINT64 ReadStart;
   if (!mIsoActive || This == NULL || This->Media == NULL ||
       MediaId != This->Media->MediaId)
     return EFI_INVALID_PARAMETER;
@@ -75,13 +82,26 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
     J250fRamLogWrite(Msg, Len);
     SerialPortWrite((UINT8 *)Msg, Len);
   }
+  ReadStart = GetPerformanceCounter();
   Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES, BufferSize, Buffer);
   if (Trace || (mIsoMounted && EFI_ERROR(Status))) {
-    CHAR8 Msg[96];
-    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read RETURN LBA=%Lu status=%r\r\n",
-                            (UINT64)Lba, Status);
+    CHAR8 Msg[112];
+    UINT64 ElapsedUs = GetTimeInNanoSecond(GetPerformanceCounter() - ReadStart) / 1000;
+    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read RETURN LBA=%Lu us=%Lu status=%r\r\n",
+                            (UINT64)Lba, ElapsedUs, Status);
     J250fRamLogWrite(Msg, Len);
     SerialPortWrite((UINT8 *)Msg, Len);
+  }
+  if (mIsoMounted && !EFI_ERROR(Status)) {
+    mIsoReadBytes += BufferSize;
+    if (mIsoReadBytes >= mIsoNextProgress) {
+      CHAR8 Msg[112];
+      UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read progress bytes=%Lu last LBA=%Lu\r\n",
+                              mIsoReadBytes, (UINT64)Lba);
+      mIsoNextProgress = mIsoReadBytes + ISO_TRACE_INTERVAL_BYTES;
+      J250fRamLogWrite(Msg, Len);
+      SerialPortWrite((UINT8 *)Msg, Len);
+    }
   }
   return Status;
 }
@@ -150,7 +170,7 @@ EFI_STATUS EFIAPI J250fIsoMount(VOID)
   }
 
   (VOID)gBS->ConnectController(mIsoHandle, NULL, NULL, TRUE);
-  mIsoReadTrace = 0;
+  J250fIsoResetReadTrace();
   mIsoMounted = TRUE;
   return EFI_SUCCESS;
 }

@@ -13,6 +13,28 @@ static uint32_t cmd2_crc_error(void *c,j250f_region r,uint32_t a) {
  if(r==J250F_REGION_HC && a==0x30 && e->cmd_count[2])return 0x00028000;
  return read32(c,r,a);
 }
+static uint32_t corrupt_xo_data(void *c,j250f_region r,uint32_t a) {
+ emu *e=c;
+ uint32_t value=read32(c,r,a);
+ if (r==J250F_REGION_HC && a==0x20 && e->op==17 && e->frequency==J250F_XO_CLOCK_HZ)
+  value^=1;
+ return value;
+}
+
+static void test_transfer_clock(void) {
+ emu e;
+ j250f_emmc h;
+ j250f_ops o=ops;
+ setup(&e);e.ext_csd[179]=0x48;
+ ASSERT(j250f_init_host(&h,&o,&e)==J250F_OK && j250f_init_card(&h)==J250F_OK);
+ ASSERT(j250f_enable_xo_transfer_clock(&h)==J250F_OK);
+ ASSERT(h.frequency_hz==J250F_XO_CLOCK_HZ && e.frequency==J250F_XO_CLOCK_HZ);
+ ASSERT(!h.bus_8bit && e.cmd_count[6]==0 && e.cmd_count[24]==0);
+ ASSERT(j250f_set_frequency(&h,J250F_IDENT_CLOCK_HZ)==J250F_OK);
+ h.io.read32=corrupt_xo_data;
+ ASSERT(j250f_enable_xo_transfer_clock(&h)==J250F_OK);
+ ASSERT(h.card_ready && h.frequency_hz==J250F_IDENT_CLOCK_HZ && e.frequency==J250F_IDENT_CLOCK_HZ);
+}
 /* Require a fresh gated HC2 write before every command. This models the
  * observed ordering dependency, not a claim about undocumented silicon. */
 static unsigned legacy_latched,legacy_writes;
@@ -101,6 +123,9 @@ int main(void) {
   ASSERT(read16(&e,J250F_REGION_HC,0x2c)==clock);
  }
  reject_legacy=0;
+ test_transfer_clock();
+ test_board();
+ puts("PASS: verified XO transfer clock and fallback on data mismatch");
  puts("PASS: explicit gated legacy timing before every init command; unrelated HC2 bits preserved, failed latch aborts and restores clock");
  puts("PASS: BUS_ON-only selects 1.8V pads; regulator/pin failures and BUS_OFF do not falsely select pads");
  puts("PASS: Samsung low-speed DLL reset/power-down and feedback mode; genuine CMD2 CRC errors remain fatal");

@@ -314,6 +314,12 @@ static void test_board(void){
     ASSERT(sim.gcc[0x4200C/4]==1);
     ASSERT(sim.gcc[0x42010/4]==~3u);
     ASSERT(sim.gcc[0x42014/4]==~4u);
+    sim.power_ok=0;
+    ASSERT(j250f_gcc_sdcc1_clock(&b,J250F_XO_CLOCK_HZ)==0);
+    ASSERT((sim.gcc[0x42008/4]&0x371fu)==1u);
+    ASSERT(sim.gcc[0x45000/4]==0);
+    ASSERT(sim.gcc[0x4200c/4]==0 && sim.gcc[0x42010/4]==0 && sim.gcc[0x42014/4]==0);
+    sim.power_ok=1;
     ASSERT(j250f_gcc_sdcc1_clock(&b,20000000)==0);
     ASSERT((sim.gcc[0x42008/4]&0x371fu)==0x2113u);
     ASSERT(sim.gcc[0x45000/4]&1u);
