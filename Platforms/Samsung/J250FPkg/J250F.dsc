@@ -50,6 +50,10 @@
   PlatformMemoryMapLib|J250FPkg/Library/PlatformMemoryMapLib/PlatformMemoryMapLib.inf
   KeypadDeviceImplLib|J250FPkg/Library/KeypadDeviceImplLib/KeypadDeviceImplLib.inf
 
+[PcdsFeatureFlag.common]
+  # J250F has no S3 performance table. Keep the FPDT boot record and omit the S3 pointer.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwarePerformanceDataTableS3Support|FALSE
+
 [PcdsFixedAtBuild.common]
   # Platform-specific memory definitions
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000        # Starting DRAM address
