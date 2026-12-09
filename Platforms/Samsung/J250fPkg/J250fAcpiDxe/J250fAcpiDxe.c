@@ -74,39 +74,11 @@ typedef struct {
 } J250F_FADT;
 
 typedef struct {
-  UINT8  Type;
-  UINT8  Length;
-  UINT16 Reserved;
-  UINT32 CpuInterfaceNumber;
-  UINT32 AcpiProcessorUid;
-  UINT32 Flags;
-  UINT32 ParkingProtocolVersion;
-  UINT32 PerformanceInterruptGsiv;
-  UINT64 ParkedAddress;
-  UINT64 PhysicalBaseAddress;
-  UINT64 GicV;
-  UINT64 GicH;
-  UINT32 VgicMaintenanceInterrupt;
-  UINT64 GicRBaseAddress;
-  UINT64 Mpidr;
-} J250F_GICC;
-
-typedef struct {
-  UINT8  Type;
-  UINT8  Length;
-  UINT16 Reserved1;
-  UINT32 GicId;
-  UINT64 PhysicalBaseAddress;
-  UINT32 SystemVectorBase;
-  UINT32 Reserved2;
-} J250F_GICD;
-
-typedef struct {
-  EFI_ACPI_DESCRIPTION_HEADER Header;
-  UINT32                      LocalApicAddress;
-  UINT32                      Flags;
-  J250F_GICC                  Gicc[4];
-  J250F_GICD                  Gicd;
+  EFI_ACPI_DESCRIPTION_HEADER            Header;
+  UINT32                                 LocalApicAddress;
+  UINT32                                 Flags;
+  EFI_ACPI_5_1_GIC_STRUCTURE             Gicc[4];
+  EFI_ACPI_5_1_GIC_DISTRIBUTOR_STRUCTURE Gicd;
 } J250F_MADT;
 
 typedef struct {
@@ -178,24 +150,27 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
   mFadt.PreferredPmProfile = 8; /* Tablet/Slate */
   mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | (1U << 20) | (1U << 21);
-  mFadt.ArmBootArch = 0x0001; /* PSCI compliant */
+  mFadt.ArmBootArch = EFI_ACPI_5_1_ARM_PSCI_COMPLIANT; /* SMC conduit */
   mFadt.MinorVersion = 1;
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] FADT install: %r\n", Status));
 
-  InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt), 3);
+  InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt),
+             EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
   for (I = 0; I < 4; I++) {
     mMadt.Gicc[I].Type = 0x0B;
-    mMadt.Gicc[I].Length = sizeof(J250F_GICC);
-    mMadt.Gicc[I].CpuInterfaceNumber = I;
+    mMadt.Gicc[I].Length = sizeof(mMadt.Gicc[I]);
+    mMadt.Gicc[I].CPUInterfaceNumber = I;
     mMadt.Gicc[I].AcpiProcessorUid = I;
     mMadt.Gicc[I].Flags = 1;
     mMadt.Gicc[I].PhysicalBaseAddress = 0x0B002000ULL;
-    mMadt.Gicc[I].Mpidr = I;
+    /* The Samsung J250F device tree describes these CPUs in cluster 1. */
+    mMadt.Gicc[I].MPIDR = 0x100ULL + I;
   }
   mMadt.Gicd.Type = 0x0C;
-  mMadt.Gicd.Length = sizeof(J250F_GICD);
+  mMadt.Gicd.Length = sizeof(mMadt.Gicd);
   mMadt.Gicd.PhysicalBaseAddress = 0x0B000000ULL;
+  mMadt.Gicd.GicVersion = EFI_ACPI_5_1_GIC_V2;
   Status = Acpi->InstallAcpiTable(Acpi, &mMadt, sizeof(mMadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
 
