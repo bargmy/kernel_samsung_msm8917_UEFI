@@ -25,6 +25,7 @@ typedef struct {
 
 STATIC EFI_HANDLE mIsoHandle = NULL;
 STATIC BOOLEAN mIsoActive = FALSE;
+STATIC BOOLEAN mIsoMounted = FALSE;
 STATIC UINT32 mIsoReadTrace = 0;
 STATIC EFI_BLOCK_IO_MEDIA mIsoMedia;
 STATIC ISO_DEVICE_PATH mIsoPath = {
@@ -59,10 +60,10 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
     return EFI_INVALID_PARAMETER;
 
   Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES, BufferSize, Buffer);
-  if (mIsoReadTrace < 6) {
+  if (mIsoMounted && (mIsoReadTrace < 12 || EFI_ERROR(Status))) {
     CHAR8 Msg[96];
-    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read LBA=%Lu bytes=%u -> %r\r\n",
-                            (UINT64)Lba, (UINT32)BufferSize, Status);
+    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read LBA=%Lu bytes=%u buf=%p -> %r\r\n",
+                            (UINT64)Lba, (UINT32)BufferSize, Buffer, Status);
     SerialPortWrite((UINT8 *)Msg, Len);
     mIsoReadTrace++;
   }
@@ -133,5 +134,7 @@ EFI_STATUS EFIAPI J250fIsoMount(VOID)
   }
 
   (VOID)gBS->ConnectController(mIsoHandle, NULL, NULL, TRUE);
+  mIsoReadTrace = 0;
+  mIsoMounted = TRUE;
   return EFI_SUCCESS;
 }
