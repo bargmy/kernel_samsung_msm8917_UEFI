@@ -165,7 +165,11 @@ J250fCpu1MonStart (
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
+#if defined(J250F_USB_HOST) && J250F_USB_HOST
+  Mbox->UsbHandoff = 0U;
+#else
   Mbox->UsbHandoff = 1U;
+#endif
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, sizeof (mCpu1Payload));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
@@ -243,7 +247,11 @@ J250fCpu1MonSignalUsbHandoff (
   volatile J250F_CPU1_MAILBOX  *Mbox;
 
   Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
+#if defined(J250F_USB_HOST) && J250F_USB_HOST
+  Mbox->UsbHandoff = 0U;
+#else
   Mbox->UsbHandoff = 1U;
+#endif
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
 }
 

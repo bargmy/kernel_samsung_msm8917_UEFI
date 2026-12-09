@@ -21,6 +21,8 @@
   BaseMemoryLib
   CacheMaintenanceLib
   DebugLib
+  IoLib
+  TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 

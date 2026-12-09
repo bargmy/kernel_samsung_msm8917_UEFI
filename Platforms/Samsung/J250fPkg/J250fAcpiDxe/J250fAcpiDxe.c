@@ -20,6 +20,223 @@
 #define J250F_INPUT_MAILBOX 0xD8007000U
 #endif
 
+#if defined(J250F_USB_HOST) && J250F_USB_HOST
+#include <Library/IoLib.h>
+#include <Library/TimerLib.h>
+#include "J250fUsbHostAml.h"
+
+#define J250F_TLMM_BASE      0x01000000U
+#define J250F_GPIO_CFG(p)    (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U)
+#define J250F_GPIO_IN_OUT(p) (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U + 4U)
+#define J250F_USB_BASE       0x078DB000U
+
+STATIC VOID
+GpioI2cSetLine (
+  IN UINT32   Pin,
+  IN BOOLEAN  High
+  )
+{
+  UINTN CfgAddr = J250F_GPIO_CFG (Pin);
+  if (High) {
+    /* Release line (input with pull-up) */
+    MmioAnd32 (CfgAddr, ~(UINT32)(1U << 9));
+  } else {
+    /* Drive low (output=0, OE=1) */
+    MmioAnd32 (J250F_GPIO_IN_OUT (Pin), ~(UINT32)2U);
+    MmioOr32 (CfgAddr, (UINT32)(1U << 9));
+  }
+}
+
+STATIC BOOLEAN
+GpioI2cReadSda (
+  IN UINT32  Pin
+  )
+{
+  return (MmioRead32 (J250F_GPIO_IN_OUT (Pin)) & 1U) != 0U;
+}
+
+STATIC VOID
+GpioI2cStart (
+  IN UINT32  Sda,
+  IN UINT32  Scl
+  )
+{
+  GpioI2cSetLine (Sda, TRUE);
+  GpioI2cSetLine (Scl, TRUE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Sda, FALSE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Scl, FALSE);
+  MicroSecondDelay (5);
+}
+
+STATIC VOID
+GpioI2cStop (
+  IN UINT32  Sda,
+  IN UINT32  Scl
+  )
+{
+  GpioI2cSetLine (Sda, FALSE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Scl, TRUE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Sda, TRUE);
+  MicroSecondDelay (5);
+}
+
+STATIC BOOLEAN
+GpioI2cWriteByte (
+  IN UINT32  Sda,
+  IN UINT32  Scl,
+  IN UINT8   Data
+  )
+{
+  BOOLEAN Ack;
+  for (UINTN i = 0; i < 8; i++) {
+    GpioI2cSetLine (Sda, (Data & (0x80U >> i)) != 0U);
+    MicroSecondDelay (5);
+    GpioI2cSetLine (Scl, TRUE);
+    MicroSecondDelay (5);
+    GpioI2cSetLine (Scl, FALSE);
+    MicroSecondDelay (5);
+  }
+  GpioI2cSetLine (Sda, TRUE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Scl, TRUE);
+  MicroSecondDelay (5);
+  Ack = !GpioI2cReadSda (Sda);
+  GpioI2cSetLine (Scl, FALSE);
+  MicroSecondDelay (5);
+  return Ack;
+}
+
+STATIC UINT8
+GpioI2cReadByte (
+  IN UINT32   Sda,
+  IN UINT32   Scl,
+  IN BOOLEAN  SendAck
+  )
+{
+  UINT8 Val = 0;
+  GpioI2cSetLine (Sda, TRUE);
+  for (UINTN i = 0; i < 8; i++) {
+    MicroSecondDelay (5);
+    GpioI2cSetLine (Scl, TRUE);
+    MicroSecondDelay (5);
+    if (GpioI2cReadSda (Sda)) {
+      Val |= (UINT8)(0x80U >> i);
+    }
+    GpioI2cSetLine (Scl, FALSE);
+  }
+  GpioI2cSetLine (Sda, !SendAck);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Scl, TRUE);
+  MicroSecondDelay (5);
+  GpioI2cSetLine (Scl, FALSE);
+  GpioI2cSetLine (Sda, TRUE);
+  MicroSecondDelay (5);
+  return Val;
+}
+
+STATIC BOOLEAN
+GpioI2cWriteReg (
+  IN UINT32  Sda,
+  IN UINT32  Scl,
+  IN UINT8   Addr7,
+  IN UINT8   Reg,
+  IN UINT8   Val
+  )
+{
+  UINT32  SaveSda = MmioRead32 (J250F_GPIO_CFG (Sda));
+  UINT32  SaveScl = MmioRead32 (J250F_GPIO_CFG (Scl));
+  BOOLEAN Ok;
+
+  /* Function 0 (GPIO), pull-up (3), input (OE=0) */
+  MmioWrite32 (J250F_GPIO_CFG (Sda), (SaveSda & ~0x3FFU) | 0x3U);
+  MmioWrite32 (J250F_GPIO_CFG (Scl), (SaveScl & ~0x3FFU) | 0x3U);
+  GpioI2cStart (Sda, Scl);
+  Ok  = GpioI2cWriteByte (Sda, Scl, (UINT8)(Addr7 << 1));
+  Ok &= GpioI2cWriteByte (Sda, Scl, Reg);
+  Ok &= GpioI2cWriteByte (Sda, Scl, Val);
+  GpioI2cStop (Sda, Scl);
+
+  MmioWrite32 (J250F_GPIO_CFG (Sda), SaveSda);
+  MmioWrite32 (J250F_GPIO_CFG (Scl), SaveScl);
+  return Ok;
+}
+
+STATIC BOOLEAN
+GpioI2cReadReg (
+  IN  UINT32  Sda,
+  IN  UINT32  Scl,
+  IN  UINT8   Addr7,
+  IN  UINT8   Reg,
+  OUT UINT8   *Val
+  )
+{
+  UINT32  SaveSda = MmioRead32 (J250F_GPIO_CFG (Sda));
+  UINT32  SaveScl = MmioRead32 (J250F_GPIO_CFG (Scl));
+  BOOLEAN Ok;
+
+  MmioWrite32 (J250F_GPIO_CFG (Sda), (SaveSda & ~0x3FFU) | 0x3U);
+  MmioWrite32 (J250F_GPIO_CFG (Scl), (SaveScl & ~0x3FFU) | 0x3U);
+  GpioI2cStart (Sda, Scl);
+  Ok  = GpioI2cWriteByte (Sda, Scl, (UINT8)(Addr7 << 1));
+  Ok &= GpioI2cWriteByte (Sda, Scl, Reg);
+  if (Ok) {
+    GpioI2cStart (Sda, Scl);
+    Ok = GpioI2cWriteByte (Sda, Scl, (UINT8)((Addr7 << 1) | 1U));
+    if (Ok) {
+      *Val = GpioI2cReadByte (Sda, Scl, FALSE);
+    }
+  }
+  GpioI2cStop (Sda, Scl);
+
+  MmioWrite32 (J250F_GPIO_CFG (Sda), SaveSda);
+  MmioWrite32 (J250F_GPIO_CFG (Scl), SaveScl);
+  return Ok;
+}
+
+STATIC VOID
+J250fEnableUsbHostHardware (
+  VOID
+  )
+{
+  UINT8   RegVal = 0;
+  BOOLEAN Ok;
+
+  /* SM5703 MUIC (0x25 on GPIO16/17): route D+/D- to USB and close manual switch */
+  Ok = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x25);
+  DEBUG ((DEBUG_WARN, "[USB] MUIC MANSW1=0x25: %d\n", Ok));
+  if (GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal)) {
+    Ok = GpioI2cWriteReg (16, 17, 0x25, 0x02, (UINT8)(RegVal & ~(1U << 4)));
+    DEBUG ((DEBUG_WARN, "[USB] MUIC CTRL=0x%02x: %d\n", (UINT8)(RegVal & ~(1U << 4)), Ok));
+  }
+
+  /* SM5703 Charger (0x49 on GPIO18/19): enable 5V OTG boost (CNTL[2:0]=0x07) */
+  if (GpioI2cReadReg (18, 19, 0x49, 0x0C, &RegVal)) {
+    UINT8 NewVal = (UINT8)((RegVal & ~0x07U) | 0x07U);
+    Ok = GpioI2cWriteReg (18, 19, 0x49, 0x0C, NewVal);
+    DEBUG ((DEBUG_WARN, "[USB] SM5703 CNTL 0x%02x->0x%02x: %d\n", RegVal, NewVal, Ok));
+  }
+
+  /* ChipIdea EHCI host init (0x078DB000) */
+  MmioOr32 (J250F_USB_BASE + 0x140U, 2U);
+  for (UINTN t = 0; t < 10000; t++) {
+    if ((MmioRead32 (J250F_USB_BASE + 0x140U) & 2U) == 0U) {
+      break;
+    }
+    MicroSecondDelay (10);
+  }
+  MmioWrite32 (J250F_USB_BASE + 0x090U, 0U);
+  MmioWrite32 (J250F_USB_BASE + 0x098U, 8U);
+  MmioWrite32 (J250F_USB_BASE + 0x1A8U, 0x13U);
+  MmioOr32 (J250F_USB_BASE + 0x184U, 1U << 12);
+  DEBUG ((DEBUG_WARN, "[USB] EHCI host init USBMODE=0x%x PORTSC=0x%x\n",
+    MmioRead32 (J250F_USB_BASE + 0x1A8U), MmioRead32 (J250F_USB_BASE + 0x184U)));
+}
+#endif
+
 #pragma pack(1)
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER Header;
@@ -204,6 +421,12 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_INPUT_MAILBOX, sizeof(UINT32));
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mRemoteInputSsdt, sizeof(mRemoteInputSsdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] Remote input SSDT install: %r\n", Status));
+#endif
+
+#if defined(J250F_USB_HOST) && J250F_USB_HOST
+  J250fEnableUsbHostHardware();
+  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install: %r\n", Status));
 #endif
 
   return EFI_SUCCESS;
