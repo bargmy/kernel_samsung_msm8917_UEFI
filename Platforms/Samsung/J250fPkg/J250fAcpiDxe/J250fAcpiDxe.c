@@ -23,6 +23,7 @@
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
+#include <Library/UefiLib.h>
 #include "J250fUsbHostAml.h"
 
 #define J250F_TLMM_BASE      0x01000000U
@@ -203,15 +204,17 @@ J250fEnableUsbHostHardware (
   )
 {
   UINT8   RegVal = 0;
-  BOOLEAN Ok;
+  UINT8   CtrlVal = 0;
+  UINT8   ChgOrig = 0;
+  UINT8   VerifyCntl = 0;
+  BOOLEAN MuicOk, CtrlRd, CtrlWr = FALSE, ChgRd, ChgWr;
 
   /* SM5703 MUIC (0x25 on GPIO16/17): route D+/D- to USB, Vbus to VBout (0x27) and close manual switch */
-  Ok = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x27);
-  DEBUG ((DEBUG_WARN, "[USB] MUIC MANSW1=0x27: %d\n", Ok));
-  if (GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal)) {
-    UINT8 NewCtrl = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
-    Ok = GpioI2cWriteReg (16, 17, 0x25, 0x02, NewCtrl);
-    DEBUG ((DEBUG_WARN, "[USB] MUIC CTRL=0x%02x: %d\n", NewCtrl, Ok));
+  MuicOk = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x27);
+  CtrlRd = GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal);
+  if (CtrlRd) {
+    CtrlVal = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
+    CtrlWr = GpioI2cWriteReg (16, 17, 0x25, 0x02, CtrlVal);
   }
 
   /* SM5703 Charger (0x49 on GPIO18/19): set 5.0V boost (FLEDCNTL6[3:0]=0x0A) and OTG mode (CNTL[2:0]=0x07) */
@@ -221,13 +224,15 @@ J250fEnableUsbHostHardware (
   } else {
     GpioI2cWriteReg (18, 19, 0x49, 0x19, 0x0AU);
   }
-  RegVal = 0x55;
-  GpioI2cReadReg (18, 19, 0x49, 0x0C, &RegVal);
-  {
-    UINT8 NewVal = (UINT8)((RegVal & ~0x07U) | 0x07U);
-    Ok = GpioI2cWriteReg (18, 19, 0x49, 0x0C, NewVal);
-    DEBUG ((DEBUG_WARN, "[USB] SM5703 CNTL 0x%02x->0x%02x: %d\n", RegVal, NewVal, Ok));
+  ChgRd = GpioI2cReadReg (18, 19, 0x49, 0x0C, &ChgOrig);
+  if (!ChgRd) {
+    ChgOrig = 0x55;
   }
+  {
+    UINT8 NewVal = (UINT8)((ChgOrig & ~0x07U) | 0x07U);
+    ChgWr = GpioI2cWriteReg (18, 19, 0x49, 0x0C, NewVal);
+  }
+  GpioI2cReadReg (18, 19, 0x49, 0x0C, &VerifyCntl);
 
   /* ChipIdea EHCI host init (0x078DB000) */
   MmioOr32 (J250F_USB_BASE + 0x140U, 2U);
@@ -241,8 +246,13 @@ J250fEnableUsbHostHardware (
   MmioWrite32 (J250F_USB_BASE + 0x098U, 8U);
   MmioWrite32 (J250F_USB_BASE + 0x1A8U, 0x13U);
   MmioOr32 (J250F_USB_BASE + 0x184U, 1U << 12);
-  DEBUG ((DEBUG_WARN, "[USB] EHCI host init USBMODE=0x%x PORTSC=0x%x\n",
-    MmioRead32 (J250F_USB_BASE + 0x1A8U), MmioRead32 (J250F_USB_BASE + 0x184U)));
+
+  Print (
+    L"[USB] M=%d C=%d/%d(%02x) CHG_R=%d(%02x) CHG_W=%d->%02x MODE=%x\r\n",
+    MuicOk, CtrlRd, CtrlWr, CtrlVal, ChgRd, ChgOrig, ChgWr, VerifyCntl,
+    MmioRead32 (J250F_USB_BASE + 0x1A8U)
+    );
+  gBS->Stall (3000000);
 }
 #endif
 

@@ -25,6 +25,7 @@
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
+  UefiLib
 
 [Protocols]
   gEfiAcpiTableProtocolGuid      ## CONSUMES
