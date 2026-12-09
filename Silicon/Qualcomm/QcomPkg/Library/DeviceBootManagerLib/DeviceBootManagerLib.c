@@ -997,6 +997,30 @@ STATIC EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *mHookedConInEx = NULL;
 STATIC EFI_CHECK_EVENT mOrigCheckEvent = NULL;
 STATIC BOOLEAN mFakeKeySent = FALSE;
 
+STATIC EFI_STATUS
+Win81SetCheckEvent (
+  IN EFI_CHECK_EVENT CheckEvent
+  )
+{
+  EFI_STATUS Status;
+  EFI_TPL PreviousTpl;
+  EFI_CHECK_EVENT Previous;
+  UINT32 PreviousCrc;
+
+  PreviousTpl = gBS->RaiseTPL(TPL_HIGH_LEVEL);
+  Previous = gBS->CheckEvent;
+  PreviousCrc = gBS->Hdr.CRC32;
+  gBS->CheckEvent = CheckEvent;
+  gBS->Hdr.CRC32 = 0;
+  Status = gBS->CalculateCrc32(gBS, gBS->Hdr.HeaderSize, &gBS->Hdr.CRC32);
+  if (EFI_ERROR(Status)) {
+    gBS->CheckEvent = Previous;
+    gBS->Hdr.CRC32 = PreviousCrc;
+  }
+  gBS->RestoreTPL(PreviousTpl);
+  return Status;
+}
+
 STATIC EFI_STATUS EFIAPI Win81AutoCheckEvent (
   IN EFI_EVENT Event
   )
@@ -1157,7 +1181,9 @@ DeviceBootManagerAfterConsole (
                       mOrigCheckEvent = gBS->CheckEvent;
                       mFakeKeySent = FALSE;
                       gST->ConIn->ReadKeyStroke = Win81AutoReadKeyStroke;
-                      gBS->CheckEvent = Win81AutoCheckEvent;
+                      if (EFI_ERROR(Win81SetCheckEvent(Win81AutoCheckEvent))) {
+                        WIN81_RAMLOG("[WIN81] CheckEvent hook installation failed\r\n");
+                      }
                       if (!EFI_ERROR(gBS->HandleProtocol(gST->ConsoleInHandle,
                                       &gEfiSimpleTextInputExProtocolGuid,
                                       (VOID **)&mHookedConInEx)) &&
@@ -1177,14 +1203,18 @@ DeviceBootManagerAfterConsole (
                     if (gST != NULL && gST->ConIn != NULL &&
                         mOrigReadKeyStroke != NULL) {
                       gST->ConIn->ReadKeyStroke = mOrigReadKeyStroke;
-                      gBS->CheckEvent = mOrigCheckEvent;
+                      if (gBS->CheckEvent == Win81AutoCheckEvent &&
+                          EFI_ERROR(Win81SetCheckEvent(mOrigCheckEvent))) {
+                        WIN81_RAMLOG("[WIN81] CheckEvent hook restoration failed\r\n");
+                      } else {
+                        mOrigCheckEvent = NULL;
+                      }
                       if (mHookedConInEx != NULL && mOrigReadKeyStrokeEx != NULL) {
                         mHookedConInEx->ReadKeyStrokeEx = mOrigReadKeyStrokeEx;
                       }
                       mOrigReadKeyStroke = NULL;
                       mOrigReadKeyStrokeEx = NULL;
                       mHookedConInEx = NULL;
-                      mOrigCheckEvent = NULL;
                     }
                     mWin81StartStatus = StartSt;
                   }

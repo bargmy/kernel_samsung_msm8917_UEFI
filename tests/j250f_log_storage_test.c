@@ -26,6 +26,12 @@ INTN EFIAPI CompareMem(CONST VOID *A, CONST VOID *B, UINTN N) { return memcmp(A,
 BOOLEAN EFIAPI DebugPrintEnabled(VOID) { return FALSE; }
 BOOLEAN EFIAPI DebugPrintLevelEnabled(CONST UINTN Level) { (VOID)Level; return FALSE; }
 VOID EFIAPI DebugPrint(UINTN L, CONST CHAR8 *F, ...) { (VOID)L; (VOID)F; }
+UINTN EFIAPI AsciiSPrint(CHAR8 *Out, UINTN Size, CONST CHAR8 *Format, ...) {
+  (VOID)Out; (VOID)Size; (VOID)Format; return 0;
+}
+UINTN EFIAPI SerialPortWrite(UINT8 *Data, UINTN Size) {
+  (VOID)Data; return Size;
+}
 BOOLEAN EFIAPI CompareGuid(CONST GUID *A, CONST GUID *B) { return memcmp(A,B,sizeof(*A)) == 0; }
 EFI_STATUS EFIAPI J250fLogBackendWrite(EFI_LBA Lba, CONST VOID *Data) {
   CHECK(Data != NULL); ++Writes; LastLba = Lba; return EFI_SUCCESS;
@@ -82,12 +88,11 @@ STATIC EFI_STATUS Stage(VOID) { return LogStage(&mBacking.Ext4,&Folder); }
 int main(void) {
   UINT8 Record[512];
   Fixture();
+  CHECK(J250fLogWriteRecord(0,Record)==EFI_ACCESS_DENIED);
   { EFI_STATUS S=Stage(); if(EFI_ERROR(S)) fprintf(stderr,"initial stage status: 0x%llx\n",(unsigned long long)S); CHECK(S==EFI_SUCCESS); }
   CHECK(mLogNext==0); CHECK(Writes==0);
   memset(Record,' ',512); LogHeader(Record,0,TRUE); memcpy(Record+25,"000003",6); memcpy(Record+32,"hi\n",3);
   j250f_log_seal(Record,0,3);
-  CHECK(J250fLogWriteRecord(0,Record)==EFI_ACCESS_DENIED);
-  mBacking.Concealed=TRUE;
   CHECK(J250fLogWriteRecord(0,Record)==EFI_SUCCESS);
   CHECK(Writes==1 && LastLba==4096+100*8);
   CHECK(mLogNext==1);
@@ -101,6 +106,10 @@ int main(void) {
   Fixture(); Put32(mBacking.Ext4.Super+96,0x46); CHECK(EFI_ERROR(Stage())); CHECK(!mLogMapped);
   Fixture(); Put16(mBacking.Ext4.Super+58,2); CHECK(EFI_ERROR(Stage()));
   Fixture(); Put32(mBacking.Ext4.Super+100,0x400); CHECK(EFI_ERROR(Stage()));
+  Fixture(); Put32(Disk+4*4096+11*256+32,EXT4_EXTENTS | LOG_EXT4_NOATIME);
+  CHECK(Stage()==EFI_SUCCESS);
+  Fixture(); Put32(Disk+4*4096+11*256+32,EXT4_EXTENTS | LOG_EXT4_NOATIME | 0x10);
+  CHECK(Stage()==EFI_UNSUPPORTED);
   Fixture(); Disk[4096+30]^=1; CHECK(Stage()==EFI_CRC_ERROR);
   Fixture(); Disk[2*4096+100/8]&=(UINT8)~(1u<<(100%8)); CHECK(EFI_ERROR(Stage()));
   Fixture(); Put16(Disk+4*4096+11*256+26,2); CHECK(EFI_ERROR(Stage()));

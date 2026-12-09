@@ -14,6 +14,9 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/DebugLib.h>
+#include <Library/PrintLib.h>
+#include <Library/SerialPortLib.h>
+#include <J250fRamLog.h>
 
 /* Reuse the exact ext4 parser from the working read-only driver in this
    module, WITHOUT publishing its SimpleFileSystem protocol. Its functions
@@ -45,6 +48,15 @@ typedef struct {
 STATIC WP_BACKING mBacking;
 
 #include "J250fLogStorage.inc"
+
+STATIC VOID ReportIsoLogStatus(EFI_STATUS Status) {
+  CHAR8 Text[120];
+  UINTN Length = AsciiSPrint(Text, sizeof(Text),
+    "[ISO] /wp81/uefi.log stage: %r (ext4 incompat=0x%x, state=0x%x)\r\n",
+    Status, Le32(mBacking.Ext4.Super + 96), (UINT32)Le16(mBacking.Ext4.Super + 58));
+  J250fRamLogWrite(Text, Length);
+  SerialPortWrite((UINT8 *)Text, Length);
+}
 
 STATIC BOOLEAN PathOnPhysical (EFI_DEVICE_PATH_PROTOCOL *Path) {
   VENDOR_DEVICE_PATH *Vendor;
@@ -297,7 +309,7 @@ STATIC EFI_STATUS NoPublicDisks (VOID) {
 EFI_STATUS EFIAPI J250fWpPrivateStageIso (UINT64 *IsoSize) {
   EFI_STATUS Status;
   UINT64 Start = 0, End = 0;
-  EXT4_NODE Cur;
+  EXT4_NODE Root, Cur;
   UINT32 Inode;
   STATIC CONST CHAR16 * CONST PathParts[] = { L"media", L"0", L"win81rt.iso" };
   UINTN I;
@@ -328,8 +340,9 @@ EFI_STATUS EFIAPI J250fWpPrivateStageIso (UINT64 *IsoSize) {
   mBacking.Ext4.Disk = &mBacking.Io;
   Status = Ext4Probe(&mBacking.Ext4);
   if (EFI_ERROR(Status)) goto Fail;
-  Status = Ext4LoadInode(&mBacking.Ext4, 2, &Cur);
+  Status = Ext4LoadInode(&mBacking.Ext4, 2, &Root);
   if (EFI_ERROR(Status)) goto Fail;
+  Cur = Root;
   for (I = 0; I < 3; I++) {
     Status = Ext4Lookup(&mBacking.Ext4, &Cur, PathParts[I], &Inode);
     if (EFI_ERROR(Status)) goto Fail;
@@ -343,16 +356,13 @@ EFI_STATUS EFIAPI J250fWpPrivateStageIso (UINT64 *IsoSize) {
   mBacking.Files[0] = Cur;
   mBacking.Staged = TRUE;
   *IsoSize = Cur.Size;
-  {
-    EXT4_NODE RootNode, WpFolder;
-    UINT32 WpInode;
-    if (!EFI_ERROR(Ext4LoadInode(&mBacking.Ext4, 2, &RootNode)) &&
-        !EFI_ERROR(Ext4Lookup(&mBacking.Ext4, &RootNode, L"wp81", &WpInode)) &&
-        !EFI_ERROR(Ext4LoadInode(&mBacking.Ext4, WpInode, &WpFolder)) &&
-        (WpFolder.Mode & 0xf000) == 0x4000) {
-      (VOID)LogStage(&mBacking.Ext4, &WpFolder);
-    }
+  Status = Ext4Lookup(&mBacking.Ext4, &Root, L"wp81", &Inode);
+  if (!EFI_ERROR(Status)) Status = Ext4LoadInode(&mBacking.Ext4, Inode, &Cur);
+  if (!EFI_ERROR(Status)) {
+    Status = (Cur.Mode & 0xf000) == 0x4000
+      ? LogStage(&mBacking.Ext4, &Cur) : EFI_UNSUPPORTED;
   }
+  ReportIsoLogStatus(Status);
   return EFI_SUCCESS;
 Fail:
   J250fWpPrivateRelease();

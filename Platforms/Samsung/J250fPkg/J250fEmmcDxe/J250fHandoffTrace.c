@@ -45,7 +45,8 @@ extern VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID);
 
 STATIC VOID PollUsbSafe(VOID) {
   if (mPyUsbPoll == NULL) {
-    (VOID)gBS->LocateProtocol(&mPyUsbPollGuid, NULL, (VOID **)&mPyUsbPoll);
+    // Calling the hooked LocateProtocol here can recursively enter PollUsbSafe.
+    (VOID)mLocateProto(&mPyUsbPollGuid, NULL, (VOID **)&mPyUsbPoll);
   }
   if (mPyUsbPoll != NULL) {
     mPyUsbPoll();
@@ -55,15 +56,15 @@ STATIC VOID PollUsbSafe(VOID) {
 #define HANDOFF_MESSAGE(...) do { \
   CHAR8 Text[256]; \
   UINTN Length = AsciiSPrint(Text, sizeof(Text), __VA_ARGS__); \
-  SerialPortWrite((UINT8 *)Text, Length); \
   J250fRamLogWrite(Text, Length); \
+  SerialPortWrite((UINT8 *)Text, Length); \
 } while (0)
 
 STATIC BOOLEAN Active(VOID) {
   VOID *Marker = NULL;
   BOOLEAN Found;
   if (!mInstalled || mLogging) return FALSE;
-  Found = !EFI_ERROR(gBS->LocateProtocol(&mReadyGuid, NULL, &Marker)) && Marker != NULL;
+  Found = !EFI_ERROR(mLocateProto(&mReadyGuid, NULL, &Marker)) && Marker != NULL;
   if (Found) mReadySeen = TRUE;
   return Found;
 }
@@ -252,17 +253,23 @@ STATIC EFI_STATUS EFIAPI TraceStall(IN UINTN Microseconds) {
 STATIC EFI_STATUS EFIAPI TraceOpenProto(
   IN EFI_HANDLE Handle, IN EFI_GUID *Protocol, OUT VOID **Interface OPTIONAL,
   IN EFI_HANDLE AgentHandle, IN EFI_HANDLE ControllerHandle, IN UINT32 Attributes) {
-  EFI_STATUS Status = mOpenProto(Handle, Protocol, Interface,
-                                 AgentHandle, ControllerHandle, Attributes);
+  EFI_STATUS Status;
+  UINT32 Call = 0;
+  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 36) {
+    Call = ++mOpenCalls;
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u ENTER handle=%p %g attrs=0x%x\r\n",
+                    Call, Handle, Protocol, Attributes);
+    mLogging = FALSE;
+  }
+  Status = mOpenProto(Handle, Protocol, Interface, AgentHandle, ControllerHandle, Attributes);
+  if (Call != 0 && mInstalled) {
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u RETURN %r\r\n", Call, Status);
+    mLogging = FALSE;
+  }
   if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
     PollUsbSafe();
-    if (mOpenCalls < 36) {
-      mLogging = TRUE;
-      mOpenCalls++;
-      HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
-                      mOpenCalls, Protocol, Status);
-      mLogging = FALSE;
-    }
   }
   return Status;
 }

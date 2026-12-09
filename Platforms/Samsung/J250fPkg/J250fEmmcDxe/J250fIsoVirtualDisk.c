@@ -11,6 +11,7 @@
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <J250fRamLog.h>
 
 #define ISO_BLOCK_BYTES 2048U
 
@@ -49,6 +50,7 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
   IN UINTN BufferSize, OUT VOID *Buffer)
 {
   EFI_STATUS Status;
+  BOOLEAN Trace;
   if (!mIsoActive || This == NULL || This->Media == NULL ||
       MediaId != This->Media->MediaId)
     return EFI_INVALID_PARAMETER;
@@ -59,13 +61,22 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
       (BufferSize / ISO_BLOCK_BYTES) - 1 > This->Media->LastBlock - Lba)
     return EFI_INVALID_PARAMETER;
 
-  Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES, BufferSize, Buffer);
-  if (mIsoMounted && (mIsoReadTrace < 12 || EFI_ERROR(Status))) {
+  Trace = mIsoMounted && mIsoReadTrace < 12;
+  if (Trace) {
     CHAR8 Msg[96];
-    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read LBA=%Lu bytes=%u buf=%p -> %r\r\n",
-                            (UINT64)Lba, (UINT32)BufferSize, Buffer, Status);
-    SerialPortWrite((UINT8 *)Msg, Len);
+    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read ENTER LBA=%Lu bytes=%u\r\n",
+                            (UINT64)Lba, (UINT32)BufferSize);
     mIsoReadTrace++;
+    J250fRamLogWrite(Msg, Len);
+    SerialPortWrite((UINT8 *)Msg, Len);
+  }
+  Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES, BufferSize, Buffer);
+  if (Trace || (mIsoMounted && EFI_ERROR(Status))) {
+    CHAR8 Msg[96];
+    UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read RETURN LBA=%Lu status=%r\r\n",
+                            (UINT64)Lba, Status);
+    J250fRamLogWrite(Msg, Len);
+    SerialPortWrite((UINT8 *)Msg, Len);
   }
   return Status;
 }

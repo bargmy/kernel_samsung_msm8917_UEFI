@@ -3,13 +3,21 @@
 #include <stdlib.h>
 #include <string.h>
 #undef NULL
+#include <Uefi.h>
+#define J250F_RAM_LOG_H_
+STATIC VOID J250fRamLogWrite(CONST CHAR8 *Text, UINTN Length) {
+  (VOID)Text; (VOID)Length;
+}
 #include "../Platforms/Samsung/J250fPkg/J250fEmmcDxe/J250fHandoffTrace.c"
 #define CHECK(X) do { if(!(X)) { fprintf(stderr,"FAIL %d %s\n",__LINE__,#X); exit(1); } } while(0)
 STATIC EFI_BOOT_SERVICES Bs;
 STATIC EFI_RUNTIME_SERVICES Rt;
+STATIC EFI_SYSTEM_TABLE System;
 EFI_BOOT_SERVICES *gBS=&Bs;
 EFI_RUNTIME_SERVICES *gRT=&Rt;
+EFI_SYSTEM_TABLE *gST=&System;
 EFI_GUID gEfiLoadedImageProtocolGuid;
+VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {}
 STATIC EFI_LOADED_IMAGE_PROTOCOL Info;
 STATIC EFI_TPL CurrentTpl;
 STATIC UINTN Loads,Starts,Exits,Resets,Messages,CrcCalls,FailCrc;
@@ -28,7 +36,10 @@ UINTN EFIAPI SerialPortWrite(UINT8 *Text,UINTN Size) {
   return Size;
 }
 STATIC EFI_STATUS EFIAPI Locate(EFI_GUID *Guid,VOID *Registration,VOID **Out) {
-  CHECK(!InReset); (VOID)Guid;(VOID)Registration; if(!Ready) return EFI_NOT_FOUND; *Out=&Ready; return EFI_SUCCESS;
+  CHECK(!InReset); (VOID)Registration;
+  if (!Ready || memcmp(Guid, &mReadyGuid, sizeof(*Guid)) != 0) return EFI_NOT_FOUND;
+  *Out=&Ready;
+  return EFI_SUCCESS;
 }
 STATIC EFI_STATUS EFIAPI GetInfo(EFI_HANDLE Image,EFI_GUID *Guid,VOID **Out) {
   (VOID)Image;(VOID)Guid; *Out=&Info; return EFI_SUCCESS;
@@ -77,6 +88,11 @@ int main(void) {
   CHECK(gBS->LoadImage(TRUE,NULL,NULL,NULL,0,&Image)==EFI_ACCESS_DENIED && Loads==1 && Messages==2);
   CHECK(gBS->StartImage(Handle,&Bytes,&Data)==EFI_ACCESS_DENIED && Starts==1);
   CHECK(strstr(LastMessage,"StartImage RETURN")!=NULL);
+  mMemMapCalls=1;
+  { VOID *Marker=NULL;
+    CHECK(gBS->LocateProtocol(&mReadyGuid,NULL,&Marker)==EFI_SUCCESS);
+    CHECK(Marker==&Ready && mPyUsbPoll==NULL);
+  }
   InReset=TRUE; gRT->ResetSystem(EfiResetWarm,EFI_ABORTED,32,(VOID *)(UINTN)0xdead0000); InReset=FALSE; CHECK(Resets==1);
   CHECK(strstr(LastMessage,"ResetSystem REQUEST")!=NULL);
   Ready=FALSE; Before=Messages; gBS->StartImage(Handle,&Bytes,&Data); CHECK(Messages==Before && Starts==2);

@@ -3,6 +3,7 @@
 #define LOG_SECTORS 2048U
 #include "j250f_log_format.h"
 #define LOG_BYTES (LOG_SECTORS * 512U)
+#define LOG_EXT4_NOATIME 0x00000080U
 STATIC EFI_LBA mLogLbas[LOG_SECTORS];
 STATIC BOOLEAN mLogMapped;
 STATIC UINT32 mLogNext;
@@ -16,6 +17,11 @@ STATIC VOID LogHeader(UINT8 *Out, UINT32 Index, BOOLEAN Used) {
 
 STATIC BOOLEAN LogValidUsed(CONST UINT8 *Data, UINT32 Index) {
   return j250f_log_valid_used(Data, Index) != 0;
+}
+
+STATIC BOOLEAN LogValidInodeFlags(UINT32 Flags) {
+  /* NOATIME affects access timestamps, not the validated extent layout. */
+  return (Flags & ~LOG_EXT4_NOATIME) == EXT4_EXTENTS;
 }
 
 /* ext4 gdt_csum (legacy crc16, not metadata_csum). */
@@ -96,7 +102,7 @@ STATIC EFI_STATUS LogCheckInode(EXT4_VOLUME *V, UINT32 Number) {
   if (EFI_ERROR(Status)) return Status;
   /* One link, no deleted inode, ACL, encryption, inline data, journal-data,
      immutable or append-only flags. Never touch inode size/timestamps. */
-  if (Le16(Raw + 26) != 1 || Le32(Raw + 20) || Le32(Raw + 32) != 0x80000 ||
+  if (Le16(Raw + 26) != 1 || Le32(Raw + 20) || !LogValidInodeFlags(Le32(Raw + 32)) ||
       Le32(Raw + 104) || Le32(Raw + 28) != LOG_BYTES / 512)
     return EFI_UNSUPPORTED;
   return EFI_SUCCESS;
@@ -123,7 +129,7 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
   Status = Ext4LoadInode(V, Inode, &File);
   if (EFI_ERROR(Status)) return Status;
   if ((File.Mode & 0xf000) != 0x8000 || File.Size != LOG_BYTES ||
-      File.Flags != 0x80000 || Le16(File.BlockMap) != 0xf30a ||
+      !LogValidInodeFlags(File.Flags) || Le16(File.BlockMap) != 0xf30a ||
       Le16(File.BlockMap + 6) != 0 || !Le16(File.BlockMap + 2) ||
       Le16(File.BlockMap + 2) > 4 || Le16(File.BlockMap + 4) != 4)
     return EFI_UNSUPPORTED;
