@@ -83,8 +83,8 @@ typedef struct {
 
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER Header;
-  UINT64 CntControlBasePhysicalAddress;
-  UINT32 Reserved;
+  UINT64 PhysicalAddress;
+  UINT32 GlobalFlags;
   UINT32 SecurePL1TimerGSIV;
   UINT32 SecurePL1TimerFlags;
   UINT32 NonSecurePL1TimerGSIV;
@@ -93,11 +93,9 @@ typedef struct {
   UINT32 VirtualTimerFlags;
   UINT32 NonSecurePL2TimerGSIV;
   UINT32 NonSecurePL2TimerFlags;
-  UINT64 CntReadBasePhysicalAddress;
-  UINT32 PlatformTimerCount;
-  UINT32 PlatformTimerOffset;
 } J250F_GTDT;
 #pragma pack()
+STATIC_ASSERT(sizeof(J250F_GTDT) == 80, "ACPI 5.0 GTDT must be 80 bytes");
 
 /* AML for Device(CPUn) { Name(_HID, "ACPI0007") Name(_UID, n) }.
    The byte-length package includes its length byte, name and both objects. */
@@ -158,8 +156,8 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
   mFadt.PreferredPmProfile = 8; /* Tablet/Slate */
   mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | EFI_ACPI_5_1_HW_REDUCED_ACPI;
-  mFadt.ArmBootArch = EFI_ACPI_5_1_ARM_PSCI_COMPLIANT; /* SMC conduit */
-  mFadt.MinorVersion = 1;
+  mFadt.ArmBootArch = 0;
+  mFadt.MinorVersion = 0;
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] FADT install: %r\n", Status));
 
@@ -183,12 +181,10 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   Status = Acpi->InstallAcpiTable(Acpi, &mMadt, sizeof(mMadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
 
-  InitHeader(&mGtdt.Header, SIGNATURE_32('G','T','D','T'), sizeof(mGtdt), 2);
-  /* The MSM8917 timer DT node at 0x0B120000 is a GT Block (CNTCTLBase).
-     Its frame at 0x0B121000 is CNTBaseN. The optional system counter
-     control and read blocks have different register layouts. Advertise
-     only the per-CPU architectural timers, which UEFI also uses. */
-  mGtdt.CntControlBasePhysicalAddress = MAX_UINT64;
+  InitHeader(&mGtdt.Header, SIGNATURE_32('G','T','D','T'), sizeof(mGtdt), 1);
+  /* Windows RT 8.1 expects ACPI 5.0 GTDT Revision 1 (80 bytes). */
+  mGtdt.PhysicalAddress = 0;
+  mGtdt.GlobalFlags = 0;
   mGtdt.SecurePL1TimerGSIV = 18;
   mGtdt.SecurePL1TimerFlags = 0x02;
   mGtdt.NonSecurePL1TimerGSIV = 19;
@@ -197,7 +193,6 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   mGtdt.VirtualTimerFlags = 0x02;
   mGtdt.NonSecurePL2TimerGSIV = 17;
   mGtdt.NonSecurePL2TimerFlags = 0x02;
-  mGtdt.CntReadBasePhysicalAddress = MAX_UINT64;
   Status = Acpi->InstallAcpiTable(Acpi, &mGtdt, sizeof(mGtdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] GTDT install: %r\n", Status));
 
