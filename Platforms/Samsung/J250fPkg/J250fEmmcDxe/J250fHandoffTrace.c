@@ -126,6 +126,7 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     mLogging = TRUE;
     HANDOFF_MESSAGE("[WP81 HANDOFF] ExitBootServices RETURN %r\r\n", Status);
     mLogging = FALSE;
+    PollUsbSafe();
   }
   return Status;
 }
@@ -155,8 +156,12 @@ STATIC EFI_STATUS EFIAPI TraceGetMemMap(
   OUT UINTN *MapKey,
   OUT UINTN *DescriptorSize,
   OUT UINT32 *DescriptorVersion) {
-  EFI_STATUS Status = mGetMemMap(MemoryMapSize, MemoryMap, MapKey,
-                                 DescriptorSize, DescriptorVersion);
+  EFI_STATUS Status;
+  if (mInstalled && mReadySeen && !mLogging) {
+    PollUsbSafe();
+  }
+  Status = mGetMemMap(MemoryMapSize, MemoryMap, MapKey,
+                      DescriptorSize, DescriptorVersion);
   if (mInstalled && mReadySeen && !mLogging && mMemMapCalls < 8) {
     mLogging = TRUE;
     mMemMapCalls++;

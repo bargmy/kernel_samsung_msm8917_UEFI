@@ -37,6 +37,7 @@ extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbTick(VOID);
 extern VOID EFIAPI J250fPyUsbProcessJob(VOID);
+extern BOOLEAN EFIAPI J250fPyUsbHoldRequested(VOID);
 extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
 extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINTN);
 
@@ -348,9 +349,15 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] handoff trace install: %r\r\n",TraceStatus);
       J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
-      for (W = 0; W < 5000; ++W) {
+      for (W = 0; W < 5000 && !J250fPyUsbHoldRequested(); ++W) {
         J250fPyUsbProcessJob();
         gBS->Stall(1000);
+      }
+      if (J250fPyUsbHoldRequested()) {
+        while (!J250fAdbShellExitRequested()) {
+          J250fPyUsbProcessJob();
+          gBS->Stall(1000);
+        }
       }
       return EFI_SUCCESS;
     }

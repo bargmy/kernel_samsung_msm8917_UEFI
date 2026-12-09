@@ -40,6 +40,7 @@ STATIC volatile UINT32 mJobState = JOB_IDLE;
 STATIC volatile UINT32 mJobType = JOB_NONE;
 STATIC EFI_STATUS mLastStatus = EFI_SUCCESS;
 STATIC UINT32 mHeartbeat = 0;
+STATIC BOOLEAN mHoldLoop = FALSE;
 
 VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags) {
   mParentHandle = ImageHandle;
@@ -52,6 +53,10 @@ VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags) {
 
 VOID EFIAPI J250fPyUsbTick(VOID) {
   mHeartbeat++;
+}
+
+BOOLEAN EFIAPI J250fPyUsbHoldRequested(VOID) {
+  return mHoldLoop;
 }
 
 VOID EFIAPI J250fPyUsbProcessJob(VOID) {
@@ -101,6 +106,9 @@ EFI_STATUS EFIAPI J250fPyUsbIn(
 
   if (Request >= 0x70 && Request <= 0x72) {
     return J250fUsbDiagCommand(Request, Value, Index, Output, Length);
+  }
+  if (Request >= 0x80 && Request <= 0x8B) {
+    mHoldLoop = TRUE;
   }
 
   switch (Request) {
@@ -189,6 +197,9 @@ EFI_STATUS EFIAPI J250fPyUsbOut(
 {
   (VOID)Value;
   (VOID)Index;
+  if (Request >= 0x80 && Request <= 0x8B) {
+    mHoldLoop = TRUE;
+  }
 
   switch (Request) {
   case 0x81: { /* SET_ADDR: 8-byte little-endian address */
