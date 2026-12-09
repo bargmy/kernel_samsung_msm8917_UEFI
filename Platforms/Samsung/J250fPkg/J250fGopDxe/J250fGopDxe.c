@@ -17,6 +17,7 @@
 **/
 #include <PiDxe.h>
 
+#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
@@ -79,6 +80,18 @@ STATIC J250F_TEXT_LOG                      *mPanelLog;
 STATIC UINT32                              mPanelRevision;
 STATIC BOOLEAN                             mPanelWasVisible;
 STATIC BOOLEAN                             mShadowRepaint;
+STATIC BOOLEAN                             mWindowsDisplayStarted;
+STATIC UINT8                               *mPreviousFrame;
+
+typedef struct {
+  UINT32 Magic;
+  UINT32 Crc;
+} J250F_FRAME_MARKER;
+
+#define J250F_FRAME_MARKER_MAGIC SIGNATURE_32('W', 'F', 'B', '1')
+#define J250F_FRAME_MARKER_ADDRESS (J250F_SHADOW_BASE + J250F_SHADOW_SIZE - sizeof(J250F_FRAME_MARKER))
+STATIC_ASSERT(J250F_SHADOW_WIDTH * J250F_SHADOW_HEIGHT * 4U + sizeof(J250F_FRAME_MARKER) <=
+              J250F_SHADOW_SIZE, "Windows frame must fit the reserved range");
 
 EFI_STATUS EFIAPI J250fTryNativeBgrx(
   IN UINT64 OldAddress, IN UINT32 Width, IN UINT32 Height,
@@ -436,8 +449,16 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
 }
 
 STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
+  volatile J250F_FRAME_MARKER *Marker = (VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS;
+
   ShadowSyncCallback(Event, Context);
   mShadowActive = FALSE;
+  if (mWindowsDisplayStarted && (UINTN)mShadowBgrx == J250F_SHADOW_BASE) {
+    Marker->Crc = CalculateCrc32(mShadowBgrx, mMode.FrameBufferSize);
+    MemoryFence();
+    Marker->Magic = J250F_FRAME_MARKER_MAGIC;
+    WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
+  }
 }
 
 STATIC VOID EFIAPI RefreshShadow(VOID) {
@@ -449,6 +470,7 @@ STATIC VOID EFIAPI RefreshShadow(VOID) {
 STATIC VOID EFIAPI BeginWindowsDisplay(VOID) {
   EFI_TPL Previous = gBS->RaiseTPL(TPL_NOTIFY);
   if (UseWindowsFramebuffer()) {
+    mWindowsDisplayStarted = TRUE;
     /* Discard the original firmware console image before Windows draws. */
     ZeroMem(mShadowBgrx, mMode.FrameBufferSize);
     mShadowRepaint = TRUE;
@@ -457,7 +479,37 @@ STATIC VOID EFIAPI BeginWindowsDisplay(VOID) {
   gBS->RestoreTPL(Previous);
 }
 
-STATIC J250F_DISPLAY_SYNC_PROTOCOL mDisplaySync = { RefreshShadow, BeginWindowsDisplay };
+STATIC CONST UINT8 *EFIAPI GetPreviousFrame(VOID) {
+  return mPreviousFrame;
+}
+
+STATIC J250F_DISPLAY_SYNC_PROTOCOL mDisplaySync = {
+  RefreshShadow, BeginWindowsDisplay, GetPreviousFrame
+};
+
+STATIC VOID CapturePreviousFrame(IN CONST UINT8 *Pixels, IN UINTN Bytes) {
+  volatile J250F_FRAME_MARKER *Marker = (VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS;
+  UINT32 Magic = Marker->Magic;
+  UINT32 Crc = Marker->Crc;
+  UINTN Row, Column;
+  UINTN PackedBytes = J250F_FRAME_ROW_BYTES * J250F_SHADOW_HEIGHT;
+
+  Marker->Magic = 0;
+  MemoryFence();
+  if (Magic != J250F_FRAME_MARKER_MAGIC || Crc == CalculateCrc32((VOID *)Pixels, Bytes))
+    return;
+
+  if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, PackedBytes, (VOID **)&mPreviousFrame)))
+    return;
+  ZeroMem(mPreviousFrame, PackedBytes);
+  for (Row = 0; Row < J250F_SHADOW_HEIGHT; ++Row) {
+    for (Column = 0; Column < J250F_SHADOW_WIDTH; ++Column, Pixels += 4) {
+      /* Retain bright text from the stop screen at the original resolution. */
+      if (Pixels[0] >= 180 && Pixels[1] >= 180 && Pixels[2] >= 180)
+        mPreviousFrame[Row * J250F_FRAME_ROW_BYTES + Column / 8] |= (UINT8)(0x80U >> (Column % 8));
+    }
+  }
+}
 
 EFI_STATUS EFIAPI
 J250fGopPublish(IN EFI_HANDLE ImageHandle,
@@ -537,9 +589,15 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   if (Bpp == 24) {
     EFI_PHYSICAL_ADDRESS BgrxRam = 0;
     UINTN BgrxBytes = mStride * mHeight * 4;
-    if (!EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiReservedMemoryType,
-                                      EFI_SIZE_TO_PAGES(BgrxBytes), &BgrxRam)) &&
-        BgrxRam != 0) {
+    if (mWidth == J250F_SHADOW_WIDTH && mHeight == J250F_SHADOW_HEIGHT &&
+        mStride == J250F_SHADOW_WIDTH) {
+      BgrxRam = J250F_SHADOW_BASE;
+      CapturePreviousFrame((CONST UINT8 *)(UINTN)BgrxRam, BgrxBytes);
+    } else if (EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiReservedMemoryType,
+                                            EFI_SIZE_TO_PAGES(BgrxBytes), &BgrxRam))) {
+      BgrxRam = 0;
+    }
+    if (BgrxRam != 0) {
       UINTN Total = mStride * mHeight, I;
       UINT8 *Src = mPixels;
       UINT8 *Dst = (UINT8 *)(UINTN)BgrxRam;

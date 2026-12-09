@@ -7,6 +7,7 @@
 #include <Library/J250fTextLog.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/J250fDisplaySync.h>
 #include <Protocol/SimpleTextOut.h>
 #include "j250f_log_format.h"
 
@@ -194,6 +195,34 @@ STATIC VOID EFIAPI ExitBoot(EFI_EVENT Event, VOID *Context) {
       mOutputs[I]->OutputString = mOriginal[I];
 }
 
+STATIC VOID LogPreviousWindowsFrame(VOID) {
+  STATIC CONST UINT8 Start[] = "[WINDOWS FRAME 540x960, 1 bit per pixel]\r\n";
+  STATIC CONST UINT8 End[] = "[WINDOWS FRAME END]\r\n";
+  J250F_DISPLAY_SYNC_PROTOCOL *Display;
+  CONST UINT8 *Pixels;
+  UINT8 Line[2 * J250F_FRAME_ROW_BYTES + 2];
+  UINTN Row, Column;
+
+  if (EFI_ERROR(gBS->LocateProtocol(&gJ250fDisplaySyncProtocolGuid, NULL, (VOID **)&Display)))
+    return;
+  Pixels = Display->GetPreviousFrame();
+  if (Pixels == NULL)
+    return;
+
+  QueueBytes(Start, sizeof(Start) - 1);
+  Line[sizeof(Line) - 2] = '\r';
+  Line[sizeof(Line) - 1] = '\n';
+  for (Row = 0; Row < J250F_SHADOW_HEIGHT && !mLog->Stopped; ++Row) {
+    for (Column = 0; Column < J250F_FRAME_ROW_BYTES; ++Column)
+      j250f_log_hex(Line + 2 * Column, *Pixels++, 2);
+    QueueBytes(Line, sizeof(Line));
+    if ((Row + 1) % 16 == 0)
+      Flush();
+  }
+  QueueBytes(End, sizeof(End) - 1);
+  Flush();
+}
+
 EFI_STATUS EFIAPI J250fLogInstall(UINT32 First) {
   EFI_GUID Guid = J250F_TEXT_LOG_GUID;
   VOID *Hob = GetFirstGuidHob(&Guid);
@@ -228,6 +257,7 @@ EFI_STATUS EFIAPI J250fLogInstall(UINT32 First) {
   Length = AsciiSPrint(Banner, sizeof(Banner), "[WP81 HANDOFF] trace installation: %r\r\n", Status);
   QueueBytes((UINT8 *)Banner, Length);
   Flush();
+  LogPreviousWindowsFrame();
   return EFI_SUCCESS;
 Fail:
   if (mTimer) { gBS->CloseEvent(mTimer); mTimer = NULL; }

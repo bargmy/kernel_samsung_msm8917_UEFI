@@ -1,6 +1,7 @@
 #include <Library/BaseLib.h>
 #include <Library/PlatformMemoryMapLib.h>
 #include <J250fRuntimeBreadcrumb.h>
+#include <Protocol/J250fDisplaySync.h>
 
 static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     /* Name               Address     Length      HobOption        ResourceAttribute    ArmAttributes
@@ -28,7 +29,9 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 
     /* Physical banks reported by the J250F kernel. DRAM ends at 0xb0000000
        in the lower bank and resumes at 0xc0000000. */
-    {"RAM Partition 2",   0xa8300000, 0x07d00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    {"RAM Partition 2",   0xa8300000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    {"Windows GOP Buffer", J250F_SHADOW_BASE, J250F_SHADOW_SIZE, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+    {"RAM Partition 2",   0xa8700000, 0x07900000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
     {"RAM Partition 3",   0xc0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
 
     // Samsung DTS SMEM: reserved shared APPS/RPM memory, uncached device map.

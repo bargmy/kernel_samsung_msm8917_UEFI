@@ -112,6 +112,29 @@ def extract_used(template_path: Path, output_path: Path, *, salvage: bool = Fals
     return len(extracted)
 
 
+def extract_frame(log_path: Path, output_path: Path) -> None:
+    lines = log_path.read_bytes().splitlines()
+    start = b"[WINDOWS FRAME 540x960, 1 bit per pixel]"
+    end = b"[WINDOWS FRAME END]"
+    try:
+        first = lines.index(start) + 1
+        last = lines.index(end, first)
+    except ValueError as error:
+        raise TemplateError("no complete Windows frame in the extracted log") from error
+
+    width, height = 540, 960
+    row_bytes = (width + 7) // 8
+    rows = lines[first:last]
+    if len(rows) != height or any(len(row) != 2 * row_bytes for row in rows):
+        raise TemplateError("invalid Windows frame dimensions")
+    pixels = bytes.fromhex(b"".join(rows).decode("ascii"))
+    if len(pixels) != row_bytes * height:
+        raise TemplateError("invalid Windows frame pixels")
+    with output_path.open("xb") as output:
+        output.write(f"P4\n{width} {height}\n".encode("ascii"))
+        output.write(pixels)
+
+
 EPILOG = """Android installation note (manual, only when the full firmware is ready):
 Use recovery to install this template as /data/wp81/uefi.log. Fully write the
 template (do not use fallocate or truncate), then sync and cleanly unmount before
@@ -139,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     extract_parser.add_argument("output", type=Path)
     extract_parser.add_argument("--salvage", action="store_true",
                                 help="recover only the checksum-verified prefix before a torn record")
+    frame_parser = subparsers.add_parser("extract-frame", help="save a Windows frame from an extracted log as PBM")
+    frame_parser.add_argument("log", type=Path)
+    frame_parser.add_argument("output", type=Path)
     args = parser.parse_args(argv)
 
     try:
@@ -150,9 +176,12 @@ def main(argv: list[str] | None = None) -> int:
             for index in range(1, args.count + 1):
                 create_template(args.directory / f"uefi-{index:03d}.log")
             print(f"Created {args.count} numbered templates in {args.directory}")
-        else:
+        elif args.command == "extract":
             count = extract_used(args.template, args.output, salvage=args.salvage)
             print(f"Extracted {count} USED sector(s) to {args.output}")
+        else:
+            extract_frame(args.log, args.output)
+            print(f"Saved Windows frame to {args.output}")
     except (OSError, TemplateError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
