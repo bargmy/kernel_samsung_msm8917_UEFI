@@ -14,6 +14,12 @@
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
+#if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
+#include <Library/CacheMaintenanceLib.h>
+#include "J250fRemoteInputAml.h"
+#define J250F_INPUT_MAILBOX 0xD8007000U
+#endif
+
 #pragma pack(1)
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER Header;
@@ -192,6 +198,13 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   mGtdt.NonSecurePL2TimerFlags = 0x02;
   Status = Acpi->InstallAcpiTable(Acpi, &mGtdt, sizeof(mGtdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] GTDT install: %r\n", Status));
+
+#if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
+  *(volatile UINT32 *)(UINTN)J250F_INPUT_MAILBOX = 0;
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_INPUT_MAILBOX, sizeof(UINT32));
+  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mRemoteInputSsdt, sizeof(mRemoteInputSsdt), &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] Remote input SSDT install: %r\n", Status));
+#endif
 
   return EFI_SUCCESS;
 }

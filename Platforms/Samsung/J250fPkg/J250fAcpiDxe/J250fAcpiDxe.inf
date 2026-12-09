@@ -19,6 +19,7 @@
 [LibraryClasses]
   BaseLib
   BaseMemoryLib
+  CacheMaintenanceLib
   DebugLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint

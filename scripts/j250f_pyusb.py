@@ -107,17 +107,17 @@ def cmd_exec(dev, text: str) -> str:
 
 
 def mem_read(dev, addr: int, size: int) -> bytes:
-    ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr))
     out = bytearray()
     while len(out) < size:
         n = min(PKT_MAX, size - len(out))
+        ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr + len(out)))
         out.extend(ctrl_in(dev, REQ_MEM_READ, n))
     return bytes(out)
 
 
 def mem_write(dev, addr: int, data: bytes) -> None:
-    ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr))
     for off in range(0, len(data), PKT_MAX):
+        ctrl_out(dev, REQ_SET_ADDR, struct.pack("<Q", addr + off))
         ctrl_out(dev, REQ_MEM_WRITE, data[off:off + PKT_MAX])
 
 
