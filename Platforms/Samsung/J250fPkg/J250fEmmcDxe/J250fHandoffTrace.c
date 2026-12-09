@@ -249,7 +249,7 @@ STATIC EFI_STATUS EFIAPI TraceOpenProto(
                                  AgentHandle, ControllerHandle, Attributes);
   if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
     PollUsbSafe();
-    if (mOpenCalls < 24) {
+    if (mOpenCalls < 36) {
       mLogging = TRUE;
       mOpenCalls++;
       HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u %g -> %r\r\n",
@@ -266,7 +266,7 @@ STATIC EFI_STATUS EFIAPI TraceLocBuf(
   EFI_STATUS Status = mLocBuf(SearchType, Protocol, SearchKey, NoHandles, Buffer);
   if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
     PollUsbSafe();
-    if (mLocBufCalls < 8) {
+    if (mLocBufCalls < 24) {
       mLogging = TRUE;
       mLocBufCalls++;
       HANDOFF_MESSAGE("[WP81 HANDOFF] LocBuf #%u %g n=%u -> %r\r\n",

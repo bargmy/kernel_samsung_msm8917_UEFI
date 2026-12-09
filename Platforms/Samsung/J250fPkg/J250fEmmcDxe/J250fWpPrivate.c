@@ -343,6 +343,16 @@ EFI_STATUS EFIAPI J250fWpPrivateStageIso (UINT64 *IsoSize) {
   mBacking.Files[0] = Cur;
   mBacking.Staged = TRUE;
   *IsoSize = Cur.Size;
+  {
+    EXT4_NODE RootNode, WpFolder;
+    UINT32 WpInode;
+    if (!EFI_ERROR(Ext4LoadInode(&mBacking.Ext4, 2, &RootNode)) &&
+        !EFI_ERROR(Ext4Lookup(&mBacking.Ext4, &RootNode, L"wp81", &WpInode)) &&
+        !EFI_ERROR(Ext4LoadInode(&mBacking.Ext4, WpInode, &WpFolder)) &&
+        (WpFolder.Mode & 0xf000) == 0x4000) {
+      (VOID)LogStage(&mBacking.Ext4, &WpFolder);
+    }
+  }
   return EFI_SUCCESS;
 Fail:
   J250fWpPrivateRelease();

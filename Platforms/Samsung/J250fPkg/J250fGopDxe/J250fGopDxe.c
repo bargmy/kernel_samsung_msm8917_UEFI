@@ -224,6 +224,7 @@ J250fSetMode(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This, IN UINT32 ModeNumber)
 {
   if (This != &mGop || ModeNumber != 0)
     return EFI_INVALID_PARAMETER;
+  DEBUG((DEBUG_WARN, "[GOP] SetMode(0)\n"));
   /* No alternate timings: the original Samsung bootloader owns DSI init.
      Reprogramming MDSS without a board-specific sequence could blank panel. */
   mMode.Mode = 0;
