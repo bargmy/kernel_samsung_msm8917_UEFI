@@ -33,6 +33,12 @@ BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress) {
   Log = GET_GUID_HOB_DATA(Hob);
   if (Log->Magic != J250F_TEXT_LOG_MAGIC) return FALSE;
   Previous = Log->SuppressPanel;
+  if (Suppress && !Previous) {
+    ZeroMem(Log->PanelText, sizeof(Log->PanelText));
+    Log->PanelRow = 0;
+    Log->PanelColumn = 0;
+    ++Log->PanelRevision;
+  }
   Log->SuppressPanel = Suppress;
   return Previous;
 }

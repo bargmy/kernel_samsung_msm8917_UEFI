@@ -25,6 +25,7 @@
   BaseMemoryLib
   CacheMaintenanceLib
   DebugLib
+  HobLib
   PcdLib
   BaseLib
   IoLib

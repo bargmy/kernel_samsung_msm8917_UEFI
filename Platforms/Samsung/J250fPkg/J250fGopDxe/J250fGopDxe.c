@@ -20,6 +20,8 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
+#include <Library/HobLib.h>
+#include <Library/J250fTextLog.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Guid/EventGroup.h>
@@ -27,6 +29,7 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/J250fDisplaySync.h>
 #include <Configuration/J250fDisplay.h>
+#include <Resources/font5x12.h>
 
 #ifndef J250F_GOP_NATIVE_BGRX
 #define J250F_GOP_NATIVE_BGRX 0
@@ -72,6 +75,9 @@ STATIC UINT8                               *mShadowSnap = NULL;
 STATIC EFI_EVENT                            mShadowTimer = NULL;
 STATIC EFI_EVENT                            mShadowEbs = NULL;
 STATIC BOOLEAN                              mShadowActive;
+STATIC J250F_TEXT_LOG                      *mPanelLog;
+STATIC UINT32                              mPanelRevision;
+STATIC BOOLEAN                             mPanelWasVisible;
 
 EFI_STATUS EFIAPI J250fTryNativeBgrx(
   IN UINT64 OldAddress, IN UINT32 Width, IN UINT32 Height,
@@ -327,13 +333,47 @@ J250fBlt(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
   return EFI_SUCCESS;
 }
 
+STATIC VOID ComposePanelLog(UINTN FirstRow, BOOLEAN Visible) {
+  CONST UINT8 *Src = mShadowBgrx + FirstRow * mStride * 4;
+  UINT8 *Dst = mPixels + FirstRow * mStride * 3;
+  UINTN Y, X;
+  for (Y = FirstRow; Y < mHeight; ++Y) {
+    UINTN Line = (Y - FirstRow) / 12;
+    UINTN FontRow = (Y - FirstRow) % 12;
+    CONST CHAR8 *Text = Visible ? mPanelLog->PanelText[
+      (mPanelLog->PanelRow + 1 + Line) % J250F_PANEL_LOG_LINES] : NULL;
+    for (X = 0; X < mStride; ++X, Src += 4, Dst += 3) {
+      UINT8 Ch = (Text != NULL && X < mWidth && X / 6 < J250F_PANEL_LOG_COLUMNS)
+        ? (UINT8)Text[X / 6] : 0;
+      BOOLEAN Ink = Ch >= 32 && Ch < 127 && X % 6 < 5 &&
+        ((font5x12[(Ch - 32) * 2 + FontRow / 6] >> ((FontRow % 6) * 5 + X % 6)) & 1);
+      if (Ink) {
+        Dst[0] = Dst[1] = Dst[2] = 255;
+      } else {
+        UINTN Shift = Visible ? 1 : 0;
+        Dst[0] = Src[2] >> Shift;
+        Dst[1] = Src[1] >> Shift;
+        Dst[2] = Src[0] >> Shift;
+      }
+    }
+  }
+}
+
 STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   UINTN Total, I;
+  UINTN FirstLogRow = mHeight;
   UINT8 *Src, *Snap, *Dst;
   BOOLEAN Changed = FALSE;
+  BOOLEAN LogPixelsChanged = FALSE;
+  BOOLEAN LogVisible;
   (VOID)Event;
   (VOID)Context;
   if (!mShadowActive) return;
+  LogVisible = mPanelLog != NULL && mPanelLog->SuppressPanel &&
+               mHeight >= 12 * J250F_PANEL_LOG_LINES;
+  if (LogVisible || mPanelWasVisible) {
+    FirstLogRow = mHeight - 12 * J250F_PANEL_LOG_LINES;
+  }
   /* Only pixels that the OS loader changed in the 32-bit buffer are copied to
      the panel, so console output drawn straight to the panel is never erased. */
   Total = mStride * mHeight;
@@ -342,9 +382,13 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   Dst = mPixels;
   for (I = 0; I < Total; ++I) {
     if (Src[0] != Snap[0] || Src[1] != Snap[1] || Src[2] != Snap[2]) {
-      Dst[0] = Src[2]; /* R */
-      Dst[1] = Src[1]; /* G */
-      Dst[2] = Src[0]; /* B */
+      if (I < FirstLogRow * mStride) {
+        Dst[0] = Src[2]; /* R */
+        Dst[1] = Src[1]; /* G */
+        Dst[2] = Src[0]; /* B */
+      } else {
+        LogPixelsChanged = TRUE;
+      }
       Snap[0] = Src[0];
       Snap[1] = Src[1];
       Snap[2] = Src[2];
@@ -353,6 +397,13 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
     Src += 4;
     Snap += 4;
     Dst += 3;
+  }
+  if (LogVisible != mPanelWasVisible || LogPixelsChanged ||
+      (LogVisible && mPanelRevision != mPanelLog->PanelRevision)) {
+    ComposePanelLog(FirstLogRow, LogVisible);
+    mPanelWasVisible = LogVisible;
+    if (LogVisible) mPanelRevision = mPanelLog->PanelRevision;
+    Changed = TRUE;
   }
   if (Changed) WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
 }
@@ -508,6 +559,12 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   if (mShadowSnap != NULL &&
       !EFI_ERROR(gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, ShadowEbsCallback,
                                     NULL, &gEfiEventExitBootServicesGuid, &mShadowEbs))) {
+    EFI_GUID LogGuid = J250F_TEXT_LOG_GUID;
+    VOID *Hob = GetFirstGuidHob(&LogGuid);
+    if (Hob != NULL && GET_GUID_HOB_DATA_SIZE(Hob) == sizeof(*mPanelLog)) {
+      J250F_TEXT_LOG *Log = GET_GUID_HOB_DATA(Hob);
+      if (Log->Magic == J250F_TEXT_LOG_MAGIC) mPanelLog = Log;
+    }
     mShadowActive = TRUE;
     (VOID)gBS->InstallProtocolInterface(&mHandle, &gJ250fDisplaySyncProtocolGuid,
                                         EFI_NATIVE_INTERFACE, &mDisplaySync);

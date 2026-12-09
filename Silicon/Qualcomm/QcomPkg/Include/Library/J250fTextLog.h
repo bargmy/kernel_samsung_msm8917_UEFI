@@ -9,6 +9,8 @@
   {0x904d4b15,0x4537,0x4acb,{0xa4,0x74,0x5a,0x39,0x2f,0x53,0x16,0x08}}
 #define J250F_TEXT_LOG_MAGIC SIGNATURE_32('J','L','O','G')
 #define J250F_TEXT_LOG_BYTES 49152U
+#define J250F_PANEL_LOG_LINES 6U
+#define J250F_PANEL_LOG_COLUMNS 90U
 typedef VOID (EFIAPI *J250F_TEXT_FLUSH)(VOID);
 typedef struct {
   UINT32 Magic;
@@ -18,6 +20,10 @@ typedef struct {
   volatile UINT32 ProducerLock;
   volatile BOOLEAN Stopped;
   BOOLEAN SuppressPanel;
+  UINT8 PanelRow;
+  UINT8 PanelColumn;
+  UINT32 PanelRevision;
+  CHAR8 PanelText[J250F_PANEL_LOG_LINES][J250F_PANEL_LOG_COLUMNS];
   BOOLEAN SuppressSerial; /* suppress duplicate CAPTURE inside a console tee */
   UINTN SuppressCpu;
   /* Installed only by the resident DXE, cleared and Stopped at EBS.

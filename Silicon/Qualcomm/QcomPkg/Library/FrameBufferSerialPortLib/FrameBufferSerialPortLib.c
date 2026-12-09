@@ -65,6 +65,28 @@ STATIC BOOLEAN PanelEnabled(VOID)
           !mTextLog->SuppressPanel);
 }
 
+STATIC VOID CapturePanelText(CONST UINT8 *Buffer, UINTN Length)
+{
+  J250F_TEXT_LOG *Log = mTextLog;
+  if (Log == NULL || Log->Magic != J250F_TEXT_LOG_MAGIC || !Log->SuppressPanel) return;
+  while (Length-- != 0) {
+    UINT8 Ch = *Buffer++;
+    if (Ch == '\r') {
+      Log->PanelColumn = 0;
+      continue;
+    }
+    if (Ch == '\n' || Log->PanelColumn == J250F_PANEL_LOG_COLUMNS) {
+      Log->PanelRow = (Log->PanelRow + 1) % J250F_PANEL_LOG_LINES;
+      Log->PanelColumn = 0;
+      ZeroMem(Log->PanelText[Log->PanelRow], J250F_PANEL_LOG_COLUMNS);
+    }
+    if (Ch >= 32 && Ch < 127) {
+      Log->PanelText[Log->PanelRow][Log->PanelColumn++] = (CHAR8)Ch;
+    }
+  }
+  ++Log->PanelRevision;
+}
+
 UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 // Reserve half screen for output
 UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
@@ -75,7 +97,7 @@ UINTN gStride = FixedPcdGet32(PcdMipiFrameBufferPixelsPerScanLine);
 void FbConPutCharWithFactor(char c, int type, unsigned scale_factor);
 
 void FbConDrawglyph(
-    char *pixels, unsigned stride, unsigned bpp, unsigned *glyph,
+    char *pixels, unsigned stride, unsigned bpp, const unsigned *glyph,
     unsigned scale_factor);
 
 void FbConReset(void);
@@ -250,7 +272,7 @@ newline2:
 }
 
 void FbConDrawglyph(
-    char *pixels, unsigned stride, unsigned bpp, unsigned *glyph,
+    char *pixels, unsigned stride, unsigned bpp, const unsigned *glyph,
     unsigned scale_factor)
 {
   unsigned line_pitch = stride * bpp;
@@ -364,6 +386,7 @@ SerialPortWrite(IN UINT8 *Buffer, IN UINTN NumberOfBytes)
     ArmDisableInterrupts();
 
   CaptureText(Buffer, NumberOfBytes);
+  CapturePanelText(Buffer, NumberOfBytes);
   if (PanelEnabled()) {
     while (Buffer < Final) {
       FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
@@ -391,6 +414,7 @@ SerialPortWriteCritical(IN UINT8 *Buffer, IN UINTN NumberOfBytes)
   m_Color.Foreground = FB_BGRA8888_YELLOW;
 
   CaptureText(Buffer, NumberOfBytes);
+  CapturePanelText(Buffer, NumberOfBytes);
   if (PanelEnabled()) {
     while (Buffer < Final) {
       FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
