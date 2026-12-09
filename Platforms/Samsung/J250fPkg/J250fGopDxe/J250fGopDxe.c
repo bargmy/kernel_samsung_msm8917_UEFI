@@ -78,6 +78,7 @@ STATIC BOOLEAN                              mShadowActive;
 STATIC J250F_TEXT_LOG                      *mPanelLog;
 STATIC UINT32                              mPanelRevision;
 STATIC BOOLEAN                             mPanelWasVisible;
+STATIC BOOLEAN                             mShadowRepaint;
 
 EFI_STATUS EFIAPI J250fTryNativeBgrx(
   IN UINT64 OldAddress, IN UINT32 Width, IN UINT32 Height,
@@ -129,12 +130,26 @@ PhysicalPixel(UINTN X, UINTN Y)
   return mPixels + (Y * mStride + X) * mBytesPerPixel;
 }
 
+STATIC BOOLEAN UseWindowsFramebuffer(VOID)
+{
+  return mShadowActive && mPanelLog != NULL && mPanelLog->SuppressPanel;
+}
+
+STATIC UINT8 *WindowsPixel(UINTN X, UINTN Y)
+{
+  return mShadowBgrx + (Y * mStride + X) * 4;
+}
+
 /* The inherited 24-bit Samsung panel buffer uses R, G, B byte order.
    The optional 32-bit case must match the ACTUAL MDP scanout byte order. */
 STATIC VOID
 PutPixel(UINTN X, UINTN Y, CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
 {
   UINT8 *Dst = PhysicalPixel(X, Y);
+  if (UseWindowsFramebuffer()) {
+    CopyMem(WindowsPixel(X, Y), P, sizeof(*P));
+    return;
+  }
   if (mBytesPerPixel == 3) {
     Dst[0] = P->Red;
     Dst[1] = P->Green;
@@ -157,6 +172,11 @@ STATIC VOID
 GetPixel(UINTN X, UINTN Y, EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
 {
   CONST UINT8 *Src = PhysicalPixel(X, Y);
+  if (UseWindowsFramebuffer()) {
+    CopyMem(P, WindowsPixel(X, Y), sizeof(*P));
+    P->Reserved = 0;
+    return;
+  }
   if (mBytesPerPixel == 3) {
     P->Red = Src[0];
     P->Green = Src[1];
@@ -178,6 +198,7 @@ GetPixel(UINTN X, UINTN Y, EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
 STATIC VOID
 FlushRect(UINTN X, UINTN Y, UINTN W, UINTN H)
 {
+  if (UseWindowsFramebuffer()) return;
   UINT8 *First = PhysicalPixel(X, Y);
   UINTN Size = (H - 1) * mStride * mBytesPerPixel +
                W * mBytesPerPixel;
@@ -310,20 +331,25 @@ J250fBlt(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
     }
     break;
 
-  case EfiBltVideoToVideo:
+  case EfiBltVideoToVideo: {
+    BOOLEAN Shadow = UseWindowsFramebuffer();
+    UINTN PixelBytes = Shadow ? 4 : mBytesPerPixel;
     /* Copy backwards for overlapping moves, just like memmove. */
     for (Row = 0; Row < Height; ++Row) {
       UINTN R = (DestinationY > SourceY) ? Height - 1 - Row : Row;
       for (Col = 0; Col < Width; ++Col) {
         UINTN C = (DestinationY == SourceY && DestinationX > SourceX)
                     ? Width - 1 - Col : Col;
-        UINT8 *Dst = PhysicalPixel(DestinationX + C, DestinationY + R);
-        CONST UINT8 *Src = PhysicalPixel(SourceX + C, SourceY + R);
-        CopyMem(Dst, Src, mBytesPerPixel);
+        UINT8 *Dst = Shadow ? WindowsPixel(DestinationX + C, DestinationY + R)
+                            : PhysicalPixel(DestinationX + C, DestinationY + R);
+        CONST UINT8 *Src = Shadow ? WindowsPixel(SourceX + C, SourceY + R)
+                                  : PhysicalPixel(SourceX + C, SourceY + R);
+        CopyMem(Dst, Src, PixelBytes);
       }
     }
     FlushRect(DestinationX, DestinationY, Width, Height);
     break;
+  }
 
   default:
     gBS->RestoreTPL(OldTpl);
@@ -381,7 +407,7 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   Snap = mShadowSnap;
   Dst = mPixels;
   for (I = 0; I < Total; ++I) {
-    if (Src[0] != Snap[0] || Src[1] != Snap[1] || Src[2] != Snap[2]) {
+    if (mShadowRepaint || Src[0] != Snap[0] || Src[1] != Snap[1] || Src[2] != Snap[2]) {
       if (I < FirstLogRow * mStride) {
         Dst[0] = Src[2]; /* R */
         Dst[1] = Src[1]; /* G */
@@ -398,6 +424,7 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
     Snap += 4;
     Dst += 3;
   }
+  mShadowRepaint = FALSE;
   if (LogVisible != mPanelWasVisible || LogPixelsChanged ||
       (LogVisible && mPanelRevision != mPanelLog->PanelRevision)) {
     ComposePanelLog(FirstLogRow, LogVisible);
@@ -419,7 +446,18 @@ STATIC VOID EFIAPI RefreshShadow(VOID) {
   gBS->RestoreTPL(Previous);
 }
 
-STATIC J250F_DISPLAY_SYNC_PROTOCOL mDisplaySync = { RefreshShadow };
+STATIC VOID EFIAPI BeginWindowsDisplay(VOID) {
+  EFI_TPL Previous = gBS->RaiseTPL(TPL_NOTIFY);
+  if (UseWindowsFramebuffer()) {
+    /* Discard the original firmware console image before Windows draws. */
+    ZeroMem(mShadowBgrx, mMode.FrameBufferSize);
+    mShadowRepaint = TRUE;
+    ShadowSyncCallback(NULL, NULL);
+  }
+  gBS->RestoreTPL(Previous);
+}
+
+STATIC J250F_DISPLAY_SYNC_PROTOCOL mDisplaySync = { RefreshShadow, BeginWindowsDisplay };
 
 EFI_STATUS EFIAPI
 J250fGopPublish(IN EFI_HANDLE ImageHandle,

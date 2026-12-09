@@ -9,6 +9,7 @@ typedef VOID (EFIAPI *J250F_DISPLAY_SYNC)(VOID);
 
 typedef struct {
   J250F_DISPLAY_SYNC Refresh;
+  J250F_DISPLAY_SYNC BeginWindows;
 } J250F_DISPLAY_SYNC_PROTOCOL;
 
 extern EFI_GUID gJ250fDisplaySyncProtocolGuid;

@@ -2,6 +2,7 @@
     SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <Uefi.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/J250fDisplaySync.h>
 #include <Protocol/LoadedImage.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
@@ -110,6 +111,12 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
                     Info ? Info->ImageSize : 0ULL);
     mLogging = FALSE;
     PreviousPanelSuppression = J250fLogSuppressPanel(TRUE);
+    if (!PreviousPanelSuppression) {
+      J250F_DISPLAY_SYNC_PROTOCOL *Display = NULL;
+      if (!EFI_ERROR(mLocateProto(&gJ250fDisplaySyncProtocolGuid, NULL, (VOID **)&Display))) {
+        Display->BeginWindows();
+      }
+    }
   }
   Status = mStart(Image, ExitBytes, ExitData);
   /* A successful ExitBootServices invalidates boot-service logging. */
