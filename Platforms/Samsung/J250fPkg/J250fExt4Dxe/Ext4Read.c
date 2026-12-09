@@ -37,17 +37,20 @@ STATIC EFI_STATUS ReadDisk (EXT4_VOLUME *V, UINT64 Offset,
     EFI_STATUS Status;
     UINT64 Lba = Offset / Sector;
     UINTN Inside = (UINTN)(Offset % Sector);
-    UINTN Count = MinN(EXT4_MAX_BLOCK / Sector,
-                       (Inside + Length + Sector - 1) / Sector);
+    UINTN Align = V->Disk->Media->IoAlign;
+    BOOLEAN Direct = Inside == 0 && Length >= Sector &&
+                     (Align <= 1 || ((UINTN)Out & (Align - 1)) == 0);
+    UINTN Count = Direct ? MinN(Length / Sector, 128) :
+                  (Inside + MinN(Length, EXT4_MAX_BLOCK - Inside) + Sector - 1) / Sector;
     UINTN Bytes;
     if (!Count || Lba > V->Disk->Media->LastBlock ||
         Count - 1 > V->Disk->Media->LastBlock - Lba)
       return EFI_VOLUME_CORRUPTED;
     Bytes = MinN(Length, Count * Sector - Inside);
     Status = V->Disk->ReadBlocks(V->Disk, V->Disk->Media->MediaId,
-                                 Lba, Count * Sector, V->Scratch);
+                                 Lba, Count * Sector, Direct ? Out : V->Scratch);
     if (EFI_ERROR(Status)) return Status;
-    CopyMem(Out, V->Scratch + Inside, Bytes);
+    if (!Direct) CopyMem(Out, V->Scratch + Inside, Bytes);
     Offset += Bytes;
     Out += Bytes;
     Length -= Bytes;
@@ -166,7 +169,7 @@ EFI_STATUS Ext4LoadInode (EXT4_VOLUME *V, UINT32 Number, EXT4_NODE *Node) {
 
 STATIC EFI_STATUS ExtentMap (EXT4_VOLUME *V, CONST UINT8 *Tree,
                              UINTN TreeSize, UINT32 Depth, UINT32 Logical,
-                             UINT64 *Physical, BOOLEAN *Hole) {
+                             UINT64 *Physical, BOOLEAN *Hole, UINTN *Run) {
   UINTN I, Entries, MaxEntries;
   UINT32 Candidate = 0xffffffffU;
   if (TreeSize < 12 || Le16(Tree) != 0xf30a ||
@@ -186,6 +189,9 @@ STATIC EFI_STATUS ExtentMap (EXT4_VOLUME *V, CONST UINT8 *Tree,
   if (Candidate == 0xffffffffU) return EFI_SUCCESS;
   {
     CONST UINT8 *E = Tree + 12 + (UINTN)Candidate * 12;
+    if (Candidate + 1 < Entries) {
+      *Run = MinN(*Run, Le32(E + 12) - Logical);
+    }
     if (Depth == 0) {
       UINT32 Length = Le16(E + 4);
       BOOLEAN Unwritten = Length > 32768;
@@ -198,6 +204,8 @@ STATIC EFI_STATUS ExtentMap (EXT4_VOLUME *V, CONST UINT8 *Tree,
       if (StartBlock >= V->BlockCount ||
           Delta >= V->BlockCount - StartBlock) return EFI_VOLUME_CORRUPTED;
       *Physical = StartBlock + Delta;
+      *Run = MinN(*Run, (UINTN)(Length - Delta));
+      if (*Run > V->BlockCount - *Physical) return EFI_VOLUME_CORRUPTED;
       *Hole = FALSE;
       return EFI_SUCCESS;
     } else {
@@ -208,14 +216,14 @@ STATIC EFI_STATUS ExtentMap (EXT4_VOLUME *V, CONST UINT8 *Tree,
       Status = ReadDisk(V, Child * V->BlockSize, V->BlockSize, Page);
       if (EFI_ERROR(Status)) return Status;
       return ExtentMap(V, Page, V->BlockSize, Depth - 1,
-                       Logical, Physical, Hole);
+                       Logical, Physical, Hole, Run);
     }
   }
 }
 
 STATIC EFI_STATUS MapBlock (EXT4_VOLUME *V, CONST EXT4_NODE *N,
                             UINT64 Logical, UINT64 *Physical,
-                            BOOLEAN *Hole) {
+                            BOOLEAN *Hole, UINTN *Run) {
   UINT64 Index, Span;
   UINT32 Per, Pointer;
   UINTN Levels, Level;
@@ -226,7 +234,8 @@ STATIC EFI_STATUS MapBlock (EXT4_VOLUME *V, CONST EXT4_NODE *N,
   if (N->Flags & EXT4_EXTENTS)
     return ExtentMap(V, N->BlockMap, sizeof(N->BlockMap),
                      Le16(N->BlockMap + 6), (UINT32)Logical,
-                     Physical, Hole);
+                     Physical, Hole, Run);
+  *Run = 1;
   if (Logical < 12) {
     Pointer = Le32(N->BlockMap + 4 * (UINTN)Logical);
     if (Pointer) { *Physical = Pointer; *Hole = FALSE; }
@@ -270,12 +279,14 @@ EFI_STATUS Ext4ReadFile (EXT4_VOLUME *V, CONST EXT4_NODE *N,
   while (Length) {
     UINTN Inside = (UINTN)(Offset % V->BlockSize);
     UINTN Chunk = MinN(Length, V->BlockSize - Inside);
+    UINTN Run = 32768;
     UINT64 Physical;
     BOOLEAN Hole;
-    EFI_STATUS Status = MapBlock(V, N, Offset / V->BlockSize, &Physical, &Hole);
+    EFI_STATUS Status = MapBlock(V, N, Offset / V->BlockSize, &Physical, &Hole, &Run);
     if (EFI_ERROR(Status)) return Status;
     if (Hole) ZeroMem(Out, Chunk);
     else {
+      Chunk = MinN(Length, Run * V->BlockSize - Inside);
       Status = ReadDisk(V, Physical * V->BlockSize + Inside, Chunk, Out);
       if (EFI_ERROR(Status)) return Status;
     }

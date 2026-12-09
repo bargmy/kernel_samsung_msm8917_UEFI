@@ -63,6 +63,7 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
   EFI_STATUS Status;
   BOOLEAN Trace;
   UINT64 ReadStart;
+  UINTN Done = 0;
   if (!mIsoActive || This == NULL || This->Media == NULL ||
       MediaId != This->Media->MediaId)
     return EFI_INVALID_PARAMETER;
@@ -83,7 +84,22 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
     SerialPortWrite((UINT8 *)Msg, Len);
   }
   ReadStart = GetPerformanceCounter();
-  Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES, BufferSize, Buffer);
+  do {
+    UINTN Chunk = MIN(BufferSize - Done, ISO_TRACE_INTERVAL_BYTES);
+    Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES + Done,
+                               Chunk, (UINT8 *)Buffer + Done);
+    if (EFI_ERROR(Status)) break;
+    Done += Chunk;
+    if (mIsoMounted && BufferSize > ISO_TRACE_INTERVAL_BYTES &&
+        Done % (4 * ISO_TRACE_INTERVAL_BYTES) == 0) {
+      CHAR8 Msg[96];
+      UINTN Len = AsciiSPrint(Msg, sizeof(Msg),
+        "[ISO] LBA=%Lu read %u of %u MiB\r\n", (UINT64)Lba,
+        (UINT32)(Done / SIZE_1MB), (UINT32)(BufferSize / SIZE_1MB));
+      J250fRamLogWrite(Msg, Len);
+      SerialPortWrite((UINT8 *)Msg, Len);
+    }
+  } while (Done < BufferSize);
   if (Trace || (mIsoMounted && EFI_ERROR(Status))) {
     CHAR8 Msg[112];
     UINT64 ElapsedUs = GetTimeInNanoSecond(GetPerformanceCounter() - ReadStart) / 1000;

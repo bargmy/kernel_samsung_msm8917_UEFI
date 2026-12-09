@@ -17,6 +17,7 @@ EFI_GUID gEfiBlockIoProtocolGuid, gEfiDevicePathProtocolGuid,
          gEfiDiskIoProtocolGuid, gEfiPartitionInfoProtocolGuid;
 STATIC UINTN Writes;
 STATIC EFI_LBA LastLba;
+STATIC UINTN Reads;
 STATIC EXT4_NODE Folder;
 
 VOID *EFIAPI CopyMem(VOID *D, CONST VOID *S, UINTN N) { return memcpy(D,S,N); }
@@ -42,6 +43,7 @@ STATIC VOID Put16(UINT8 *P, UINT16 V) { P[0]=(UINT8)V; P[1]=(UINT8)(V>>8); }
 STATIC VOID Put32(UINT8 *P, UINT32 V) { Put16(P,(UINT16)V); Put16(P+2,(UINT16)(V>>16)); }
 STATIC EFI_STATUS EFIAPI Read(EFI_BLOCK_IO_PROTOCOL *This, UINT32 Id, EFI_LBA Lba, UINTN N, VOID *Out) {
   (VOID)This; (VOID)Id;
+  ++Reads;
   if (Lba >= sizeof(Disk)/512 || N > sizeof(Disk)-Lba*512) return EFI_DEVICE_ERROR;
   memcpy(Out,Disk+(UINTN)Lba*512,N); return EFI_SUCCESS;
 }
@@ -85,9 +87,30 @@ STATIC VOID Fixture(VOID) {
   mLogMapped=FALSE; Writes=0;
 }
 STATIC EFI_STATUS Stage(VOID) { return LogStage(&mBacking.Ext4,&Folder); }
+STATIC VOID TestExtentReads(VOID) {
+  EXT4_NODE File;
+  EXT4_VOLUME *Volume = &mBacking.Ext4;
+  UINT8 Data[8192];
+  CHECK(Ext4LoadInode(Volume, 12, &File) == EFI_SUCCESS);
+  Reads = 0;
+  CHECK(Ext4ReadFile(Volume, &File, 0, sizeof(Data), Data) == EFI_SUCCESS);
+  CHECK(Reads == 1 && memcmp(Data, Disk + 100 * 4096, sizeof(Data)) == 0);
+
+  Put16(File.BlockMap + 2, 2);
+  Put16(File.BlockMap + 16, 1);
+  Put32(File.BlockMap + 24, 1);
+  Put16(File.BlockMap + 28, 1);
+  Put32(File.BlockMap + 32, 102);
+  Reads = 0;
+  CHECK(Ext4ReadFile(Volume, &File, 0, sizeof(Data), Data) == EFI_SUCCESS);
+  CHECK(Reads == 2);
+  CHECK(memcmp(Data, Disk + 100 * 4096, 4096) == 0);
+  CHECK(memcmp(Data + 4096, Disk + 102 * 4096, 4096) == 0);
+}
 int main(void) {
   UINT8 Record[512];
   Fixture();
+  TestExtentReads();
   CHECK(J250fLogWriteRecord(0,Record)==EFI_ACCESS_DENIED);
   { EFI_STATUS S=Stage(); if(EFI_ERROR(S)) fprintf(stderr,"initial stage status: 0x%llx\n",(unsigned long long)S); CHECK(S==EFI_SUCCESS); }
   CHECK(mLogNext==0); CHECK(Writes==0);

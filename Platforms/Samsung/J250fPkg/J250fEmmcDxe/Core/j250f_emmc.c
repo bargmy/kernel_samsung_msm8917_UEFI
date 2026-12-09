@@ -357,8 +357,8 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
     }
     w32(h,J250F_REGION_HC,HC_INTERRUPT,INT_COMMAND);
     if (data_len) {
-        /* SDHCI may indicate DATA_AVAILABLE via INT_READ_READY or
-         * PRESENT_STATE. PIO transfer is always one 512-byte block. */
+        /* SDHCI buffer-ready covers one complete block. Poll before the
+         * block, then transfer it without rereading status for every word. */
         uint32_t done=0, elapsed=0;
         while(done<data_len && elapsed<1000000) {
             uint32_t st=r32(h,J250F_REGION_HC,HC_PRESENT);
@@ -366,17 +366,18 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
             if(intr&INT_ERROR_MASK) break;
             if ((st&(write_data?SPACE_AVAILABLE:DATA_AVAILABLE)) ||
                 (intr&(write_data?INT_WRITE_READY:INT_READ_READY))) {
-                uint32_t v;
-                unsigned j;
-                if (write_data) {
-                    v=0;
-                    for(j=0;j<4;j++) v|=((uint32_t)buffer[done+j])<<(j*8);
-                    w32(h,J250F_REGION_HC,HC_BUFFER,v);
-                } else {
-                    v=r32(h,J250F_REGION_HC,HC_BUFFER);
-                    for(j=0;j<4;j++) buffer[done+j]=(uint8_t)(v>>(j*8));
+                for (;done<data_len;done+=4) {
+                    uint32_t v;
+                    unsigned j;
+                    if (write_data) {
+                        v=0;
+                        for(j=0;j<4;j++) v|=((uint32_t)buffer[done+j])<<(j*8);
+                        w32(h,J250F_REGION_HC,HC_BUFFER,v);
+                    } else {
+                        v=r32(h,J250F_REGION_HC,HC_BUFFER);
+                        for(j=0;j<4;j++) buffer[done+j]=(uint8_t)(v>>(j*8));
+                    }
                 }
-                done+=4;
             } else {pause_us(h,10);elapsed+=10;}
         }
         w32(h,J250F_REGION_HC,HC_INTERRUPT,INT_READ_READY|INT_WRITE_READY);
