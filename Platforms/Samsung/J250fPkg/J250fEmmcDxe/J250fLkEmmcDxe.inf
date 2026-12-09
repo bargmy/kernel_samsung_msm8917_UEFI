@@ -50,6 +50,7 @@
   PrintLib
   DevicePathLib
 [Protocols]
+  gJ250fDisplaySyncProtocolGuid ## CONSUMES
   gEfiLoadedImageProtocolGuid
   gEfiCpuArchProtocolGuid
   gEfiGraphicsOutputProtocolGuid

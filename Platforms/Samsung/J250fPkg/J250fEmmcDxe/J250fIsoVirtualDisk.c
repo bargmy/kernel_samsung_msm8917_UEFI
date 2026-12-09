@@ -7,6 +7,7 @@
 #include <Uefi.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/J250fDisplaySync.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
@@ -33,6 +34,7 @@ STATIC UINT32 mIsoReadTrace = 0;
 STATIC UINT64 mIsoReadBytes;
 STATIC UINT64 mIsoNextProgress = ISO_TRACE_INTERVAL_BYTES;
 STATIC EFI_BLOCK_IO_MEDIA mIsoMedia;
+STATIC J250F_DISPLAY_SYNC_PROTOCOL *mDisplaySync;
 STATIC ISO_DEVICE_PATH mIsoPath = {
   {
     { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, { sizeof(VENDOR_DEVICE_PATH), 0 } },
@@ -86,6 +88,9 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
   ReadStart = GetPerformanceCounter();
   do {
     UINTN Chunk = MIN(BufferSize - Done, ISO_TRACE_INTERVAL_BYTES);
+    if (mDisplaySync != NULL && BufferSize > ISO_TRACE_INTERVAL_BYTES) {
+      mDisplaySync->Refresh();
+    }
     Status = J250fWpPrivateRead(0, (UINT64)Lba * ISO_BLOCK_BYTES + Done,
                                Chunk, (UINT8 *)Buffer + Done);
     if (EFI_ERROR(Status)) break;
@@ -186,6 +191,8 @@ EFI_STATUS EFIAPI J250fIsoMount(VOID)
   }
 
   (VOID)gBS->ConnectController(mIsoHandle, NULL, NULL, TRUE);
+  (VOID)gBS->LocateProtocol(&gJ250fDisplaySyncProtocolGuid, NULL,
+                            (VOID **)&mDisplaySync);
   J250fIsoResetReadTrace();
   mIsoMounted = TRUE;
   return EFI_SUCCESS;

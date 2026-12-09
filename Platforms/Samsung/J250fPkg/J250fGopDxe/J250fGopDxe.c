@@ -25,6 +25,7 @@
 #include <Guid/EventGroup.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/J250fDisplaySync.h>
 #include <Configuration/J250fDisplay.h>
 
 #ifndef J250F_GOP_NATIVE_BGRX
@@ -70,6 +71,7 @@ STATIC UINT8                               *mShadowBgrx = NULL;
 STATIC UINT8                               *mShadowSnap = NULL;
 STATIC EFI_EVENT                            mShadowTimer = NULL;
 STATIC EFI_EVENT                            mShadowEbs = NULL;
+STATIC BOOLEAN                              mShadowActive;
 
 EFI_STATUS EFIAPI J250fTryNativeBgrx(
   IN UINT64 OldAddress, IN UINT32 Width, IN UINT32 Height,
@@ -331,8 +333,7 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   BOOLEAN Changed = FALSE;
   (VOID)Event;
   (VOID)Context;
-  if (mShadowBgrx == NULL || mShadowSnap == NULL || mPixels == NULL ||
-      mBytesPerPixel != 3) return;
+  if (!mShadowActive) return;
   /* Only pixels that the OS loader changed in the 32-bit buffer are copied to
      the panel, so console output drawn straight to the panel is never erased. */
   Total = mStride * mHeight;
@@ -357,14 +358,17 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
 }
 
 STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  (VOID)Event;
-  (VOID)Context;
-  if (mShadowTimer != NULL) {
-    (VOID)gBS->SetTimer(mShadowTimer, TimerCancel, 0);
-    (VOID)gBS->CloseEvent(mShadowTimer);
-    mShadowTimer = NULL;
-  }
+  ShadowSyncCallback(Event, Context);
+  mShadowActive = FALSE;
 }
+
+STATIC VOID EFIAPI RefreshShadow(VOID) {
+  EFI_TPL Previous = gBS->RaiseTPL(TPL_NOTIFY);
+  ShadowSyncCallback(NULL, NULL);
+  gBS->RestoreTPL(Previous);
+}
+
+STATIC J250F_DISPLAY_SYNC_PROTOCOL mDisplaySync = { RefreshShadow };
 
 EFI_STATUS EFIAPI
 J250fGopPublish(IN EFI_HANDLE ImageHandle,
@@ -469,11 +473,6 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       mInfo.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
       mMode.FrameBufferBase = BgrxRam;
       mMode.FrameBufferSize = BgrxBytes;
-      /* Keep ShadowSyncCallback disabled during Windows Boot Manager MMU init. */
-      (VOID)ShadowSyncCallback;
-      (VOID)ShadowEbsCallback;
-      (VOID)mShadowTimer;
-      (VOID)mShadowEbs;
     } else {
       mInfo.PixelFormat = PixelBltOnly;
       mMode.FrameBufferBase = 0;
@@ -504,6 +503,19 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "J250F GOP: InstallProtocolInterface(GOP)=%r\n", Status));
     return Status;
+  }
+
+  if (mShadowSnap != NULL &&
+      !EFI_ERROR(gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, ShadowEbsCallback,
+                                    NULL, &gEfiEventExitBootServicesGuid, &mShadowEbs))) {
+    mShadowActive = TRUE;
+    (VOID)gBS->InstallProtocolInterface(&mHandle, &gJ250fDisplaySyncProtocolGuid,
+                                        EFI_NATIVE_INTERFACE, &mDisplaySync);
+    if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
+                                    ShadowSyncCallback, NULL, &mShadowTimer)) &&
+        EFI_ERROR(gBS->SetTimer(mShadowTimer, TimerPeriodic, 1000000))) {
+      (VOID)gBS->CloseEvent(mShadowTimer);
+    }
   }
 
   /* Use a J250F-specific Vendor DevicePath GUID, not the generic GOP GUID.
