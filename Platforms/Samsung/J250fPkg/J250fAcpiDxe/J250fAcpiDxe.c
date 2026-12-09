@@ -247,12 +247,12 @@ J250fEnableUsbHostHardware (
   MmioWrite32 (J250F_USB_BASE + 0x1A8U, 0x13U);
   MmioOr32 (J250F_USB_BASE + 0x184U, 1U << 12);
 
-  Print (
-    L"[USB] M=%d C=%d/%d(%02x) CHG_R=%d(%02x) CHG_W=%d->%02x MODE=%x\r\n",
+  DEBUG ((
+    DEBUG_WARN,
+    "[USB] M=%d C=%d/%d(%02x) CHG_R=%d(%02x) CHG_W=%d->%02x MODE=%x PORTSC=%x\n",
     MuicOk, CtrlRd, CtrlWr, CtrlVal, ChgRd, ChgOrig, ChgWr, VerifyCntl,
-    MmioRead32 (J250F_USB_BASE + 0x1A8U)
-    );
-  gBS->Stall (3000000);
+    MmioRead32 (J250F_USB_BASE + 0x1A8U), MmioRead32 (J250F_USB_BASE + 0x184U)
+    ));
 }
 #endif
 
