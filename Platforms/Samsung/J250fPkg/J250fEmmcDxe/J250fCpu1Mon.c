@@ -117,9 +117,12 @@ J250fCpu1MonStart (
   ArmCallSmc (&Smc);
   AffState = (INT32)Smc.Arg0;
 
+  Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
+
   CopyMem ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, mCpu1Payload, sizeof (mCpu1Payload));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
+  Mbox->UsbHandoff = 1U;
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, sizeof (mCpu1Payload));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
@@ -132,7 +135,6 @@ J250fCpu1MonStart (
   ArmCallSmc (&Smc);
   CpuOnRet = (INT32)Smc.Arg0;
 
-  Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
   MicroSecondDelay (20000);
   InvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   Hb0 = Mbox->Heartbeat;
@@ -144,7 +146,7 @@ J250fCpu1MonStart (
   Len = AsciiSPrint (
           Text,
           sizeof (Text),
-          "[CPU1MON] start psci=0x%08x aff=%d cpu_on=%d magic=0x%08x hb0=%u hb1=%u delta=%u mpidr=0x%08x cpsr=0x%08x sctlr=0x%08x\r\n",
+          "[CPU1MON] start psci=0x%08x aff=%d cpu_on=%d magic=0x%08x hb0=%u hb1=%u delta=%u usb=%u rst=%u setup=%u mpidr=0x%08x cpsr=0x%08x sctlr=0x%08x\r\n",
           PsciVer,
           AffState,
           CpuOnRet,
@@ -152,6 +154,9 @@ J250fCpu1MonStart (
           Hb0,
           Hb1,
           Hb1 - Hb0,
+          Mbox->UsbState,
+          Mbox->UsbResets,
+          Mbox->UsbSetups,
           Mbox->Mpidr,
           Mbox->Cpsr,
           Mbox->Sctlr

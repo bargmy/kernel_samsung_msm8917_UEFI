@@ -55,13 +55,8 @@ STATIC EFI_GUID mPyUsbPollProtocolGuid = {
 };
 
 STATIC VOID EFIAPI PyUsbPollDirect(VOID) {
-  EFI_STATUS PollSt;
-  if (mUsbPollBusy) return;
-  mUsbPollBusy = TRUE;
-  J250fPyUsbTick();
-  PollSt = J250fUsbGadgetPoll();
-  J250fPyUsbRecordPoll(PollSt);
-  mUsbPollBusy = FALSE;
+  /* CPU1MON owns 0x078DB000 from DXE entry; CPU0 must not touch USB. */
+  return;
 }
 
 STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
@@ -72,13 +67,10 @@ STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
 }
 
 STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  EFI_STATUS Status;
   (VOID)Event;
   (VOID)Context;
   J250fRamLogExitState(J250F_EXIT_USB_ENTERED);
-  Status = J250fUsbGadgetStopAtExitBootServices();
-  J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_USB_FAILED : J250F_EXIT_USB_STOPPED);
-  J250fCpu1MonSignalUsbHandoff();
+  J250fRamLogExitState(J250F_EXIT_USB_STOPPED);
   J250fHandoffTraceStop();
 }
 
@@ -365,33 +357,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
   Len=AsciiSPrint(Text,sizeof(Text),"J250F: initializing eMMC (one-bit, 400kHz)...\r\n");
   SerialPortWrite((UINT8*)Text,Len);
   {
-    EFI_STATUS UsbStatus;
     J250fPyUsbInit(ImageHandle, 0);
-    UsbStatus = J250fUsbGadgetStart(J250fPyUsbIn);
-    if (!EFI_ERROR(UsbStatus)) {
-      UINTN PollIdx;
-      J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
-      for (PollIdx = 0; PollIdx < 1500; ++PollIdx) {
-        (VOID)J250fUsbGadgetPoll();
-        gBS->Stall(1000);
-      }
-      if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL,
-                                      TPL_NOTIFY, UsbTimerCallback,
-                                      NULL, &mUsbTimerEvent))) {
-        (VOID)gBS->SetTimer(mUsbTimerEvent, TimerPeriodic, 10000);
-      }
-      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
-                               UsbExitBootServicesCallback, NULL,
-                               &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
-      {
-        EFI_HANDLE PollHandle = NULL;
-        (VOID)gBS->InstallProtocolInterface(&PollHandle, &mPyUsbPollProtocolGuid,
-                                            EFI_NATIVE_INTERFACE,
-                                            (VOID *)(UINTN)PyUsbPollDirect);
-      }
-    }
-    Len=AsciiSPrint(Text,sizeof(Text),"PYUSB SUPER start: %r\r\n",UsbStatus);
+    (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
+                             UsbExitBootServicesCallback, NULL,
+                             &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
+    Len=AsciiSPrint(Text,sizeof(Text),"J250F PyUSB: owned by CPU1MON\r\n");
     SerialPortWrite((UINT8*)Text,Len);
+    J250fRamLogWrite(Text,Len);
     Len=AsciiSPrint(Text,sizeof(Text),"USB GCC CORE=%08x AHB=%08x USBMODE=%08x\r\n",
       MmioRead32(0x01841004u),MmioRead32(0x01841008u),MmioRead32(0x078DB1A8u));
     SerialPortWrite((UINT8*)Text,Len);
@@ -438,9 +410,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     J250fPyUsbProcessJob();
     gBS->Stall(1000);
   }
-  /* Allow final WRTE/CLSE responses to drain before disconnecting. */
-  for(Second=0;Second<500;++Second){(VOID)J250fUsbGadgetPoll();gBS->Stall(1000);}
-  J250fUsbGadgetStop();
+  (VOID)Second;
   J250fAdbShellFinish();
   return EFI_SUCCESS;
 }
