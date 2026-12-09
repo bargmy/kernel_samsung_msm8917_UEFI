@@ -19,10 +19,18 @@
 #define WIN81_PS_INITIAL_PROCESS_RVA   0x0023AF1CU
 
 /* Static DMA buffers in Upper RAM Reserved (uncached while CPU1 MMU is off) */
-#define DMA_QH_BASE     0xD8004000U
-#define DMA_TD_IN_BASE  0xD8005000U
-#define DMA_TD_OUT_BASE 0xD8005040U
-#define DMA_BUF_BASE    0xD8006000U
+#define DMA_QH_BASE        0xD8004000U
+#define DMA_TD_IN_BASE     0xD8005000U
+#define DMA_TD_OUT_BASE    0xD8005040U
+#define DMA_BUF_BASE       0xD8006000U
+#define INPUT_MAILBOX_ADDR 0xD8007000U
+
+/* Physical button polling (TLMM GPIOs + SPMI PMIC PON_INT_RT_STS) */
+#define TLMM_BASE          0x01000000U
+#define GPIO_VOL_UP        127U
+#define GPIO_HOME          128U
+#define SPMI_BASE          0x02000000U
+#define PMIC_ARB_V2        0x20010000U
 
 /* MSM8917 ChipIdea USB2 controller */
 #define USB_BASE     0x078DB000U
@@ -486,6 +494,57 @@ static void usb_poll(volatile CPU1_MAILBOX *mbox) {
   }
 }
 
+static uint32_t spmi_find_pon_channel(void) {
+  if (mmio_read(SPMI_BASE + 0xF000U) < PMIC_ARB_V2)
+    return 0U;
+  for (uint32_t i = 0U; i < 256U; i++) {
+    uint32_t entry = mmio_read(SPMI_BASE + 0xF800U + i * 4U);
+    if ((entry & 0xFFF00U) == 0x00800U)
+      return i;
+  }
+  return 0U;
+}
+
+static uint8_t spmi_read_pon_rt_sts(uint32_t ch) {
+  uint32_t base = SPMI_BASE + 0xC00000U + ch * 0x8000U;
+  uint32_t st = 0U;
+  mmio_write(base + 0x4U, 0U);
+  /* EXT_REG_READ_LONG (1), sid=0, pid=0x08, off=0x10, byte_cnt=0 */
+  mmio_write(base, (1U << 27) | (0x08U << 12) | (0x10U << 4));
+  for (uint32_t t = 0U; t < 4096U; t++) {
+    st = mmio_read(base + 0x8U);
+    if (st != 0U)
+      break;
+  }
+  if (st != 1U)
+    return 0U;
+  return (uint8_t)(mmio_read(base + 0x18U) & 0xFFU);
+}
+
+static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
+  static const uint8_t vks[3] = { 0x26U /* VK_UP */, 0x28U /* VK_DOWN */, 0x0DU /* VK_RETURN */ };
+  uint8_t cur = 0U;
+  if ((mmio_read(TLMM_BASE + GPIO_VOL_UP * 0x1000U + 4U) & 1U) == 0U)
+    cur |= 1U;
+  if ((spmi_read_pon_rt_sts(spmi_ch) & 2U) != 0U)
+    cur |= 2U;
+  if ((mmio_read(TLMM_BASE + GPIO_HOME * 0x1000U + 4U) & 1U) == 0U)
+    cur |= 4U;
+
+  uint8_t pressed = cur & (uint8_t)(~(*prev_mask));
+  *prev_mask = cur;
+  for (uint32_t i = 0U; i < 3U; i++) {
+    if (pressed & (1U << i)) {
+      uint8_t s = (uint8_t)(*seq + 1U);
+      if (s == 0U)
+        s = 1U;
+      *seq = s;
+      mmio_write(INPUT_MAILBOX_ADDR, ((uint32_t)s << 24) | (1U << 22) | (uint32_t)vks[i]);
+      dsb_sy();
+    }
+  }
+}
+
 void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t v;
   uint8_t usb_started = 0;
@@ -496,8 +555,13 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_kticks = 0xFFFFFFFFU;
   uint32_t last_kproc = 0xFFFFFFFFU;
   uint32_t row_ticks;
+  uint32_t btn_ticks;
   uint32_t last_row_tick = 0;
+  uint32_t last_btn_tick = 0;
   uint32_t display_row = 0;
+  uint32_t spmi_ch;
+  uint8_t btn_prev = 0;
+  uint8_t btn_seq = 0;
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 3;
@@ -511,6 +575,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mbox->Sctlr = v;
   __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(v));
   row_ticks = v / (5U * J250F_SHADOW_HEIGHT);
+  btn_ticks = v / 50U;
+  spmi_ch = spmi_find_pon_channel();
 
   log_event(0x54494E49U /* "INIT" */, mbox->Mpidr, mbox->Cpsr, mbox->Sctlr, mmio_read(WDT0_EN));
 
@@ -563,6 +629,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         last_row_tick = lo;
         if (++display_row == J250F_SHADOW_HEIGHT)
           display_row = 0;
+      }
+      if (kbase != 0U && lo - last_btn_tick >= btn_ticks) {
+        last_btn_tick = lo;
+        buttons_poll(spmi_ch, &btn_prev, &btn_seq);
       }
     }
   }

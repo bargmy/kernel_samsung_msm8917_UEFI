@@ -261,7 +261,7 @@ KeypadDeviceImplReset(KEYPAD_DEVICE_PROTOCOL *This)
   KeyContextVolumeDown.EfiKeyContext.KeyData.Key.ScanCode = SCAN_DOWN;
 
   LibKeyInitializeKeyContext(&KeyContextHome.EfiKeyContext);
-  KeyContextHome.EfiKeyContext.KeyData.Key.ScanCode = SCAN_HOME;
+  KeyContextHome.EfiKeyContext.KeyData.Key.UnicodeChar = 0xd;  // Enter
 
   LibKeyInitializeKeyContext(&KeyContextPower.EfiKeyContext);
   KeyContextPower.EfiKeyContext.KeyData.Key.UnicodeChar = 0xd;  // Enter
