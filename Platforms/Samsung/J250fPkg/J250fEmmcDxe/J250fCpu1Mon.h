@@ -10,8 +10,11 @@
 #define J250F_CPU1_CODE_BASE    0xD8000000U
 #define J250F_CPU1_MAILBOX_BASE 0xD8001000U
 #define J250F_CPU1_CRASH_BASE   (J250F_CPU1_MAILBOX_BASE + 0x100U)
+#define J250F_CPU1_LOG_BASE     0xD8002000U
 #define J250F_CPU1_MAGIC        0x43505531U /* "CPU1" */
 #define J250F_CPU1_CRASH_MAGIC  0x43525348U /* "CRSH" */
+#define J250F_CPU1_LOG_MAGIC    0x43314C47U /* "C1LG" */
+#define J250F_CPU1_LOG_MAX      120U
 
 typedef struct {
   UINT32 Magic;      /* 0x00 */
@@ -29,6 +32,7 @@ typedef struct {
   UINT32 UsbSetups;  /* 0x30 */
   UINT32 WdtEn;      /* 0x34 */
   UINT32 WdtSts;     /* 0x38 */
+  UINT32 KernelBase; /* 0x3C */
 } J250F_CPU1_MAILBOX;
 
 typedef struct {
@@ -45,8 +49,26 @@ typedef struct {
   UINT32 Ifar;            /* 0x34 */
 } J250F_CPU1_CRASH_RECORD;
 
-STATIC_ASSERT (sizeof (J250F_CPU1_MAILBOX) == 60, "J250F_CPU1_MAILBOX size mismatch");
+typedef struct {
+  UINT32 CntpctLo;
+  UINT32 Tag;
+  UINT32 Arg0;
+  UINT32 Arg1;
+  UINT32 Arg2;
+  UINT32 Arg3;
+} J250F_CPU1_LOG_ENTRY;
+
+typedef struct {
+  UINT32               Magic;
+  UINT32               Count;
+  UINT32               Dropped;
+  UINT32               Reserved;
+  J250F_CPU1_LOG_ENTRY Entries[J250F_CPU1_LOG_MAX];
+} J250F_CPU1_LOG;
+
+STATIC_ASSERT (sizeof (J250F_CPU1_MAILBOX) == 64, "J250F_CPU1_MAILBOX size mismatch");
 STATIC_ASSERT (sizeof (J250F_CPU1_CRASH_RECORD) == 56, "J250F_CPU1_CRASH_RECORD size mismatch");
+STATIC_ASSERT (sizeof (J250F_CPU1_LOG) <= 0x1000, "J250F_CPU1_LOG exceeds 4 KiB");
 
 VOID
 EFIAPI
@@ -70,6 +92,12 @@ VOID
 EFIAPI
 J250fCpu1MonSignalUsbHandoff (
   VOID
+  );
+
+VOID
+EFIAPI
+J250fCpu1MonSetKernelBase (
+  IN UINT32  KernelBase
   );
 
 #endif

@@ -8,6 +8,14 @@
 
 #define CPU1_MAILBOX_MAGIC 0x43505531U /* "CPU1" */
 #define CPU1_CRASH_BASE    0xD8001100U
+#define CPU1_LOG_BASE      0xD8002000U
+#define CPU1_LOG_MAGIC     0x43314C47U /* "C1LG" */
+#define CPU1_LOG_MAX       120U
+
+#define WIN81_BUGCHECK_RVA             0x001DF780U
+#define WIN81_KE_TICK_COUNT_RVA        0x00239B80U
+#define WIN81_KE_NUMBER_PROCESSORS_RVA 0x0023A0E3U
+#define WIN81_PS_INITIAL_PROCESS_RVA   0x0023AF1CU
 
 /* Static DMA buffers in Upper RAM Reserved (uncached while CPU1 MMU is off) */
 #define DMA_QH_BASE     0xD8004000U
@@ -49,9 +57,11 @@
 #define TX0             (1U << 16)
 
 /* MSM8917 APCS Watchdog (qcom,wdt@b017000) */
-#define WDT0_RST 0x0B017004U
-#define WDT0_EN  0x0B017008U
-#define WDT0_STS 0x0B01700CU
+#define WDT0_RST  0x0B017004U
+#define WDT0_EN   0x0B017008U
+#define WDT0_STS  0x0B01700CU
+#define WDT0_BARK 0x0B017010U
+#define WDT0_BITE 0x0B017014U
 
 /* Vendor requests */
 #define REQ_PING        0x80U
@@ -77,7 +87,25 @@ typedef struct {
   uint32_t UsbSetups;  /* 0x30 */
   uint32_t WdtEn;      /* 0x34 */
   uint32_t WdtSts;     /* 0x38 */
+  uint32_t KernelBase; /* 0x3C */
 } CPU1_MAILBOX;
+
+typedef struct {
+  uint32_t CntpctLo;
+  uint32_t Tag;
+  uint32_t Arg0;
+  uint32_t Arg1;
+  uint32_t Arg2;
+  uint32_t Arg3;
+} CPU1_LOG_ENTRY;
+
+typedef struct {
+  uint32_t       Magic;
+  uint32_t       Count;
+  uint32_t       Dropped;
+  uint32_t       Reserved;
+  CPU1_LOG_ENTRY Entries[CPU1_LOG_MAX];
+} CPU1_LOG;
 
 typedef struct __attribute__((packed)) {
   uint8_t  Type;
@@ -126,6 +154,32 @@ static inline void mmio_write(uint32_t addr, uint32_t val) {
 
 static inline void dsb_sy(void) {
   __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void log_event(uint32_t tag, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+  volatile CPU1_LOG *log = (volatile CPU1_LOG *)CPU1_LOG_BASE;
+  uint32_t lo, hi;
+  if (log->Magic != CPU1_LOG_MAGIC) {
+    log->Magic = CPU1_LOG_MAGIC;
+    log->Count = 0;
+    log->Dropped = 0;
+    log->Reserved = 0;
+  }
+  __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
+  (void)hi;
+  if (log->Count < CPU1_LOG_MAX) {
+    uint32_t idx = log->Count;
+    log->Entries[idx].CntpctLo = lo;
+    log->Entries[idx].Tag = tag;
+    log->Entries[idx].Arg0 = a0;
+    log->Entries[idx].Arg1 = a1;
+    log->Entries[idx].Arg2 = a2;
+    log->Entries[idx].Arg3 = a3;
+    log->Count = idx + 1U;
+  } else {
+    log->Dropped++;
+  }
+  dsb_sy();
 }
 
 static void zero_mem(volatile void *dst, uint32_t len) {
@@ -224,6 +278,7 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
   g_rx_pending = 0;
   g_need_status_out = 0;
   mbox->UsbResets++;
+  log_event(0x52425355U /* "USBR" */, mbox->UsbResets, mmio_read(USB_BASE + USBSTS), mmio_read(USB_BASE + PORTSC), 0U);
 }
 
 static void usb_init(volatile CPU1_MAILBOX *mbox) {
@@ -246,6 +301,7 @@ static void usb_init(volatile CPU1_MAILBOX *mbox) {
   usb_reset_bus(mbox);
   mmio_write(USB_BASE + USBCMD, CMD_RUN | CMD_ITC | CMD_SESSVALID);
   mbox->UsbState = 2;
+  log_event(0x49425355U /* "USBI" */, mmio_read(USB_BASE + USBMODE), mmio_read(USB_BASE + PORTSC), mmio_read(USB_BASE + USBSTS), 0U);
 }
 
 static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
@@ -298,6 +354,9 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
   }
 
   /* Vendor OUT with data phase */
+  if (s->Request >= 0x80U) {
+    log_event(0x43425355U /* "USBC" */, s->Request, s->Value, s->Length, g_cur_addr);
+  }
   if ((s->Type & 0x80U) == 0U && s->Length > 0U && s->Length <= 512U &&
       (s->Request == REQ_SET_ADDR || s->Request == REQ_MEM_WRITE)) {
     g_rx_setup = *s;
@@ -407,9 +466,15 @@ static void usb_poll(volatile CPU1_MAILBOX *mbox) {
 void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t v;
   uint8_t usb_started = 0;
+  uint32_t last_wdt_en = 0xFFFFFFFFU;
+  uint32_t last_wdt_sts = 0xFFFFFFFFU;
+  uint32_t last_kbug = 0xFFFFFFFFU;
+  uint32_t last_kcpus = 0xFFFFFFFFU;
+  uint32_t last_kticks = 0xFFFFFFFFU;
+  uint32_t last_kproc = 0xFFFFFFFFU;
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
-  mbox->Version = 2;
+  mbox->Version = 3;
   mbox->State = 1;
 
   __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(v));
@@ -419,14 +484,38 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
   mbox->Sctlr = v;
 
+  log_event(0x54494E49U /* "INIT" */, mbox->Mpidr, mbox->Cpsr, mbox->Sctlr, mmio_read(WDT0_EN));
+
   for (;;) {
     uint32_t lo, hi;
+    uint32_t wdt_en, wdt_sts, kbase;
     mbox->Heartbeat++;
     __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
     mbox->CntpctLo = lo;
     mbox->CntpctHi = hi;
-    mbox->WdtEn = mmio_read(WDT0_EN);
-    mbox->WdtSts = mmio_read(WDT0_STS);
+    wdt_en = mmio_read(WDT0_EN);
+    wdt_sts = mmio_read(WDT0_STS);
+    mbox->WdtEn = wdt_en;
+    mbox->WdtSts = wdt_sts;
+    if (wdt_en != last_wdt_en || wdt_sts != last_wdt_sts) {
+      last_wdt_en = wdt_en;
+      last_wdt_sts = wdt_sts;
+      log_event(0x43544457U /* "WDTC" */, wdt_en, wdt_sts, mmio_read(WDT0_BARK), mmio_read(WDT0_BITE));
+    }
+    kbase = mbox->KernelBase;
+    if (kbase != 0U) {
+      uint32_t kbug = mmio_read(kbase + WIN81_BUGCHECK_RVA);
+      uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + WIN81_KE_NUMBER_PROCESSORS_RVA);
+      uint32_t kticks = mmio_read(kbase + WIN81_KE_TICK_COUNT_RVA);
+      uint32_t kproc = mmio_read(kbase + WIN81_PS_INITIAL_PROCESS_RVA);
+      if (kbug != last_kbug || kcpus != last_kcpus || kticks != last_kticks || kproc != last_kproc) {
+        last_kbug = kbug;
+        last_kcpus = kcpus;
+        last_kticks = kticks;
+        last_kproc = kproc;
+        log_event(0x434E524BU /* "KRNC" */, kbug, kcpus, kticks, kproc);
+      }
+    }
     dsb_sy();
 
     if (!usb_started) {

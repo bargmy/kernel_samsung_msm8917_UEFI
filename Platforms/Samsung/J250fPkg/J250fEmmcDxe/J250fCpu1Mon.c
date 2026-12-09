@@ -37,8 +37,11 @@ J250fCpu1MonLogPrevious (
 {
   volatile J250F_CPU1_MAILBOX       *Mbox;
   volatile J250F_CPU1_CRASH_RECORD  *Crash;
+  volatile J250F_CPU1_LOG           *Log;
   CHAR8                             Text[256];
   UINTN                             Len;
+  UINT32                            Index;
+  UINT32                            Count;
 
   Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
   InvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
@@ -87,6 +90,42 @@ J250fCpu1MonLogPrevious (
             );
     LogLine (Text, Len);
   }
+
+  Log = (volatile J250F_CPU1_LOG *)(UINTN)J250F_CPU1_LOG_BASE;
+  InvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
+  if (Log->Magic == J250F_CPU1_LOG_MAGIC) {
+    Count = Log->Count;
+    if (Count > J250F_CPU1_LOG_MAX) {
+      Count = J250F_CPU1_LOG_MAX;
+    }
+    Len = AsciiSPrint (
+            Text,
+            sizeof (Text),
+            "[CPU1LOG] count=%u dropped=%u\r\n",
+            Count,
+            Log->Dropped
+            );
+    LogLine (Text, Len);
+    for (Index = 0; Index < Count; Index++) {
+      UINT32 Tag = Log->Entries[Index].Tag;
+      Len = AsciiSPrint (
+              Text,
+              sizeof (Text),
+              "[CPU1LOG] #%u t=0x%08x %c%c%c%c a0=%08x a1=%08x a2=%08x a3=%08x\r\n",
+              Index,
+              Log->Entries[Index].CntpctLo,
+              (CHAR8)(Tag & 0xFFU),
+              (CHAR8)((Tag >> 8) & 0xFFU),
+              (CHAR8)((Tag >> 16) & 0xFFU),
+              (CHAR8)((Tag >> 24) & 0xFFU),
+              Log->Entries[Index].Arg0,
+              Log->Entries[Index].Arg1,
+              Log->Entries[Index].Arg2,
+              Log->Entries[Index].Arg3
+              );
+      LogLine (Text, Len);
+    }
+  }
 }
 
 VOID
@@ -122,10 +161,12 @@ J250fCpu1MonStart (
   CopyMem ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, mCpu1Payload, sizeof (mCpu1Payload));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
+  ZeroMem ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
   Mbox->UsbHandoff = 1U;
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, sizeof (mCpu1Payload));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
 
   ZeroMem (&Smc, sizeof (Smc));
   Smc.Arg0 = PSCI_CPU_ON_SMC32;
@@ -200,5 +241,18 @@ J250fCpu1MonSignalUsbHandoff (
 
   Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
   Mbox->UsbHandoff = 1U;
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
+}
+
+VOID
+EFIAPI
+J250fCpu1MonSetKernelBase (
+  IN UINT32  KernelBase
+  )
+{
+  volatile J250F_CPU1_MAILBOX  *Mbox;
+
+  Mbox = (volatile J250F_CPU1_MAILBOX *)(UINTN)J250F_CPU1_MAILBOX_BASE;
+  Mbox->KernelBase = KernelBase;
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
 }

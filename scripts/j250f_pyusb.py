@@ -243,9 +243,9 @@ def main() -> None:
         ctrl_out(dev, REQ_REBOOT)
         print("Reboot requested.")
     elif a.action == "cpu1-status":
-        pkt = ctrl_in(dev, REQ_CPU1_STATUS, 116)
-        mb = struct.unpack("<15I", pkt[:60])
-        cr = struct.unpack("<14I", pkt[60:116])
+        pkt = ctrl_in(dev, REQ_CPU1_STATUS, 120)
+        mb = struct.unpack("<16I", pkt[:64])
+        cr = struct.unpack("<14I", pkt[64:120])
         print(
             f"magic=0x{mb[0]:08x} ver={mb[1]} state={mb[2]} mpidr=0x{mb[3]:08x} "
             f"cpsr=0x{mb[4]:08x} sctlr=0x{mb[5]:08x} hb={mb[6]} "
@@ -253,7 +253,8 @@ def main() -> None:
         )
         print(
             f"usb_handoff={mb[9]} usb_state={mb[10]} usb_resets={mb[11]} "
-            f"usb_setups={mb[12]} wdt_en=0x{mb[13]:08x} wdt_sts=0x{mb[14]:08x}"
+            f"usb_setups={mb[12]} wdt_en=0x{mb[13]:08x} wdt_sts=0x{mb[14]:08x} "
+            f"kernel_base=0x{mb[15]:08x}"
         )
         if cr[0] == 0x43525348:
             print(
