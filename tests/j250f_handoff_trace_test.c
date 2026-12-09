@@ -17,7 +17,11 @@ EFI_BOOT_SERVICES *gBS=&Bs;
 EFI_RUNTIME_SERVICES *gRT=&Rt;
 EFI_SYSTEM_TABLE *gST=&System;
 EFI_GUID gEfiLoadedImageProtocolGuid;
+EFI_GUID gEfiDevicePathProtocolGuid;
 VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {}
+BOOLEAN EFIAPI CompareGuid(CONST GUID *First, CONST GUID *Second) {
+  return memcmp(First, Second, sizeof(*First)) == 0;
+}
 STATIC EFI_LOADED_IMAGE_PROTOCOL Info;
 STATIC EFI_TPL CurrentTpl;
 STATIC UINTN Loads,Starts,Exits,Resets,Messages,CrcCalls,FailCrc;
@@ -63,6 +67,20 @@ STATIC EFI_STATUS EFIAPI OriginalExit(EFI_HANDLE Image,UINTN Key) {
   if(!EFI_ERROR(ExitResult)) J250fHandoffTraceStop();
   return ExitResult;
 }
+STATIC EFI_STATUS EFIAPI OriginalOpen(EFI_HANDLE Device, EFI_GUID *Protocol, VOID **Interface,
+                                      EFI_HANDLE Agent, EFI_HANDLE Controller, UINT32 Attributes) {
+  (VOID)Agent; (VOID)Controller; (VOID)Attributes;
+  CHECK(Device==Handle && Protocol==&gEfiDevicePathProtocolGuid);
+  *Interface=&Info;
+  return EFI_SUCCESS;
+}
+STATIC EFI_STATUS EFIAPI OriginalLocatePath(EFI_GUID *Protocol, EFI_DEVICE_PATH_PROTOCOL **Path,
+                                           EFI_HANDLE *Device) {
+  (VOID)Path;
+  CHECK(Protocol==&gEfiDevicePathProtocolGuid);
+  *Device=Handle;
+  return EFI_SUCCESS;
+}
 STATIC EFI_STATUS EFIAPI OriginalStart(EFI_HANDLE Image,UINTN *Bytes,CHAR16 **Data) {
   (VOID)Bytes;(VOID)Data; ++Starts;
   if(StartExits) return gBS->ExitBootServices(Image,42);
@@ -77,6 +95,7 @@ STATIC VOID Fixture(VOID) {
   Bs.Hdr.HeaderSize=sizeof(Bs); Rt.Hdr.HeaderSize=sizeof(Rt); Bs.Hdr.CRC32=123; Rt.Hdr.CRC32=456;
   Bs.LoadImage=OriginalLoad; Bs.StartImage=OriginalStart; Bs.ExitBootServices=OriginalExit;
   Bs.LocateProtocol=Locate; Bs.HandleProtocol=GetInfo; Bs.RaiseTPL=Raise; Bs.RestoreTPL=Restore;
+  Bs.OpenProtocol=OriginalOpen; Bs.LocateDevicePath=OriginalLocatePath;
   Bs.CalculateCrc32=Calculate; Rt.ResetSystem=OriginalReset;
   Info.ImageBase=(VOID *)(UINTN)0x10000000; Info.ImageSize=0xbe000;
   mInstalled=mLogging=FALSE; CurrentTpl=TPL_APPLICATION;
@@ -97,6 +116,13 @@ int main(void) {
     CHECK(gBS->LocateProtocol(&mReadyGuid,NULL,&Marker)==EFI_SUCCESS);
     CHECK(Marker==&Ready && mPyUsbPoll==NULL);
   }
+  mMemMapCalls=7;
+  { VOID *Interface=NULL; EFI_HANDLE Device=NULL;
+    CHECK(gBS->OpenProtocol(Handle,&gEfiDevicePathProtocolGuid,&Interface,NULL,NULL,EFI_OPEN_PROTOCOL_GET_PROTOCOL)==EFI_SUCCESS);
+    CHECK(Interface==&Info && ReadTraceResets==2);
+    CHECK(gBS->LocateDevicePath(&gEfiDevicePathProtocolGuid,NULL,&Device)==EFI_SUCCESS && Device==Handle);
+    CHECK(strstr(LastMessage,"LocateDevicePath #%u RETURN")!=NULL);
+  }
   InReset=TRUE; gRT->ResetSystem(EfiResetWarm,EFI_ABORTED,32,(VOID *)(UINTN)0xdead0000); InReset=FALSE; CHECK(Resets==1);
   CHECK(strstr(LastMessage,"ResetSystem REQUEST")!=NULL);
   Ready=FALSE; Before=Messages; gBS->StartImage(Handle,&Bytes,&Data); CHECK(Messages==Before && Starts==2);
@@ -105,7 +131,8 @@ int main(void) {
   CHECK(strstr(LastMessage,"ExitBootServices RETURN")!=NULL);
   StartExits=TRUE; ExitResult=EFI_SUCCESS; CHECK(gBS->StartImage(Handle,&Bytes,&Data)==EFI_SUCCESS);
   CHECK(!mInstalled && gBS->LoadImage==OriginalLoad && gBS->StartImage==OriginalStart &&
-        gBS->ExitBootServices==OriginalExit && gRT->ResetSystem==OriginalReset);
+        gBS->ExitBootServices==OriginalExit && gRT->ResetSystem==OriginalReset &&
+        gBS->LocateDevicePath==OriginalLocatePath);
   CHECK(strstr(LastMessage,"ExitBootServices ENTER")!=NULL);
   Fixture(); FailCrc=2; CHECK(J250fHandoffTraceInstall()==EFI_DEVICE_ERROR);
   CHECK(!mInstalled && Bs.Hdr.CRC32==123 && Rt.Hdr.CRC32==456 && Bs.LoadImage==OriginalLoad && Rt.ResetSystem==OriginalReset);

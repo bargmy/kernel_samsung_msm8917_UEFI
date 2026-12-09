@@ -1,7 +1,9 @@
 /** Pre-OS handoff trace; never suppresses a reset or changes image policy.
     SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <Uefi.h>
+#include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -21,6 +23,7 @@ STATIC EFI_STALL mStall;
 STATIC EFI_TEXT_STRING mOutStr;
 STATIC EFI_OPEN_PROTOCOL mOpenProto;
 STATIC EFI_LOCATE_HANDLE_BUFFER mLocBuf;
+STATIC EFI_LOCATE_DEVICE_PATH mLocatePath;
 STATIC UINT32 mMemMapCalls;
 STATIC UINT32 mLocateCalls;
 STATIC UINT32 mHandleCalls;
@@ -30,6 +33,7 @@ STATIC UINT32 mStallCalls;
 STATIC UINT32 mOutCalls;
 STATIC UINT32 mOpenCalls;
 STATIC UINT32 mLocBufCalls;
+STATIC UINT32 mLocatePathCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
@@ -266,12 +270,35 @@ STATIC EFI_STATUS EFIAPI TraceOpenProto(
   }
   Status = mOpenProto(Handle, Protocol, Interface, AgentHandle, ControllerHandle, Attributes);
   if (Call != 0 && mInstalled) {
+    if (!EFI_ERROR(Status) && CompareGuid(Protocol, &gEfiDevicePathProtocolGuid)) {
+      J250fIsoResetReadTrace();
+    }
     mLogging = TRUE;
     HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u RETURN %r\r\n", Call, Status);
     mLogging = FALSE;
   }
   if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging) {
     PollUsbSafe();
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI TraceLocatePath(
+  EFI_GUID *Protocol, EFI_DEVICE_PATH_PROTOCOL **Path, EFI_HANDLE *Handle) {
+  EFI_STATUS Status;
+  UINT32 Call = 0;
+  if (mInstalled && mReadySeen && mOpenCalls != 0 && !mLogging && mLocatePathCalls < 12) {
+    Call = ++mLocatePathCalls;
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] LocateDevicePath #%u ENTER %g\r\n", Call, Protocol);
+    mLogging = FALSE;
+  }
+  Status = mLocatePath(Protocol, Path, Handle);
+  if (Call != 0 && mInstalled) {
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81 HANDOFF] LocateDevicePath #%u RETURN %r handle=%p\r\n",
+                    Call, Status, !EFI_ERROR(Status) && Handle != NULL ? *Handle : NULL);
+    mLogging = FALSE;
   }
   return Status;
 }
@@ -331,6 +358,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mStall = gBS->Stall; mStallCalls = 0;
   mOpenProto = gBS->OpenProtocol; mOpenCalls = 0;
   mLocBuf = gBS->LocateHandleBuffer; mLocBufCalls = 0;
+  mLocatePath = gBS->LocateDevicePath; mLocatePathCalls = 0;
   if (gST->ConOut != NULL && gST->ConOut->OutputString != NULL) {
     mOutStr = gST->ConOut->OutputString; mOutCalls = 0;
     gST->ConOut->OutputString = TraceOutStr;
@@ -345,6 +373,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   gBS->Stall = TraceStall;
   gBS->OpenProtocol = TraceOpenProto;
   gBS->LocateHandleBuffer = TraceLocBuf;
+  gBS->LocateDevicePath = TraceLocatePath;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
@@ -358,6 +387,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     gBS->Stall = mStall;
     gBS->OpenProtocol = mOpenProto;
     gBS->LocateHandleBuffer = mLocBuf;
+    gBS->LocateDevicePath = mLocatePath;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -383,6 +413,7 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->Stall == TraceStall) { gBS->Stall = mStall; BsChanged = TRUE; }
   if (gBS->OpenProtocol == TraceOpenProto) { gBS->OpenProtocol = mOpenProto; BsChanged = TRUE; }
   if (gBS->LocateHandleBuffer == TraceLocBuf) { gBS->LocateHandleBuffer = mLocBuf; BsChanged = TRUE; }
+  if (gBS->LocateDevicePath == TraceLocatePath) { gBS->LocateDevicePath = mLocatePath; BsChanged = TRUE; }
   if (gST->ConOut != NULL && gST->ConOut->OutputString == TraceOutStr) {
     gST->ConOut->OutputString = mOutStr;
   }
