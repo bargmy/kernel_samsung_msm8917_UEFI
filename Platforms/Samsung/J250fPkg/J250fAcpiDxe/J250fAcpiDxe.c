@@ -205,9 +205,9 @@ J250fEnableUsbHostHardware (
   UINT8   RegVal = 0;
   BOOLEAN Ok;
 
-  /* SM5703 MUIC (0x25 on GPIO16/17): route D+/D- to USB and close manual switch */
-  Ok = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x25);
-  DEBUG ((DEBUG_WARN, "[USB] MUIC MANSW1=0x25: %d\n", Ok));
+  /* SM5703 MUIC (0x25 on GPIO16/17): route D+/D- to USB, Vbus to VBout (0x27) and close manual switch */
+  Ok = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x27);
+  DEBUG ((DEBUG_WARN, "[USB] MUIC MANSW1=0x27: %d\n", Ok));
   if (GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal)) {
     UINT8 NewCtrl = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
     Ok = GpioI2cWriteReg (16, 17, 0x25, 0x02, NewCtrl);
