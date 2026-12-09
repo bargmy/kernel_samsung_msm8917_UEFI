@@ -110,6 +110,10 @@ if [ "${TARGET_DEVICE}" = "J250F" ]; then
         git -C Mu_Basecore apply --ignore-space-change ../MuPatches/J250F_ElToritoGeometry.patch ||
             _error "Could not apply J250F El Torito geometry patch."
     fi
+    if ! git -C Mu_Basecore apply --ignore-space-change --reverse --check ../MuPatches/J250F_RuntimeBreadcrumb.patch 2>/dev/null; then
+        git -C Mu_Basecore apply --ignore-space-change ../MuPatches/J250F_RuntimeBreadcrumb.patch ||
+            _error "Could not apply J250F runtime breadcrumb patch."
+    fi
 
     if git -C Common/Mu_Tiano_Plus apply --reverse --check ../../MuPatches/J250F_ADB_RAM_Execution.patch 2>/dev/null; then
         : # Already applied.

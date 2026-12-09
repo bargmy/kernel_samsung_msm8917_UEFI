@@ -34,6 +34,7 @@ apply_patch_checked Mu_Basecore ../MuPatches/GraphicsConsole_NarrowScreen.patch
 # when matching this patch's context, without relaxing patch content checks.
 apply_patch_checked Mu_Basecore ../MuPatches/J250F_ImageEntryTrace.patch --ignore-space-change
 apply_patch_checked Mu_Basecore ../MuPatches/J250F_ElToritoGeometry.patch --ignore-space-change
+apply_patch_checked Mu_Basecore ../MuPatches/J250F_RuntimeBreadcrumb.patch --ignore-space-change
 apply_patch_checked Common/Mu_Tiano_Plus ../../MuPatches/J250F_ADB_RAM_Execution.patch
 
 build_firmware() {

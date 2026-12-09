@@ -3,7 +3,8 @@
 
   A 1 MiB reserved, write-through DRAM region at 0xA7F00000 survives watchdog
   and warm resets. Layout: [0x00000..0x7FFFF] current boot, [0x80000..0xFFFFF]
-  previous boot (copied by J250fRamLogInit). Each half starts with a 16 byte
+  previous boot (copied by J250fRamLogInit, excluding the last 4 KiB used
+  for runtime breadcrumbs). Each half starts with a 16 byte
   header {Magic, Head, Seq, ExitState} followed by ASCII text.
   Nothing here touches eMMC.
 
@@ -54,7 +55,7 @@ static inline void J250fRamLogInit(void)
   UINT32 Seq = 0, I, Used;
 
   if (Cur[0] == J250F_RAMLOG_MAGIC &&
-      Cur[1] > 0 && Cur[1] <= J250F_RAMLOG_HALF - J250F_RAMLOG_HDR) {
+      Cur[1] > 0 && Cur[1] <= J250F_RAMLOG_HALF - SIZE_4KB - J250F_RAMLOG_HDR) {
     /* Preserve the previous boot's log; keep the older copy if it was empty. */
     Seq  = Cur[2] + 1;
     Used = J250F_RAMLOG_HDR + Cur[1];
@@ -80,7 +81,7 @@ static inline void J250fRamLogWrite(const CHAR8 *Text, UINTN Length)
 
   if (Text == NULL || H[0] != J250F_RAMLOG_MAGIC) return;
   Head = H[1];
-  for (I = 0; I < Length && Head < J250F_RAMLOG_HALF - J250F_RAMLOG_HDR - 1;
+  for (I = 0; I < Length && Head < J250F_RAMLOG_HALF - SIZE_4KB - J250F_RAMLOG_HDR - 1;
        I++) {
     D[Head++] = (UINT8)Text[I];
   }

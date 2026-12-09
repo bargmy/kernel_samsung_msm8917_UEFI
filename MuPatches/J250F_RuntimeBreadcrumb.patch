@@ -1,0 +1,83 @@
+--- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
++++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
+@@ -8,6 +8,27 @@
+ **/
+
+ #include "ResetSystem.h"
++
++#if defined (J250F_PLATFORM)
++#include <Guid/EventGroup.h>
++#include <J250fRuntimeBreadcrumb.h>
++
++STATIC VOID *mBreadcrumb = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
++STATIC EFI_EVENT mBreadcrumbEvent;
++
++STATIC VOID EFIAPI J250fConvertBreadcrumb (EFI_EVENT Event, VOID *Context)
++{
++  volatile J250F_RUNTIME_BREADCRUMB *Record = mBreadcrumb;
++
++  if (Record != NULL && Record->Magic == J250F_BREADCRUMB_MAGIC) {
++    Record->Flags |= J250F_BREADCRUMB_VIRTUAL_MAP;
++    MemoryFence ();
++  }
++  if (EFI_ERROR (EfiConvertPointer (0, &mBreadcrumb))) {
++    mBreadcrumb = NULL;
++  }
++}
++#endif
+
+ GLOBAL_REMOVE_IF_UNREFERENCED CHAR16  *mResetTypeStr[] = {
+   L"Cold", L"Warm", L"Shutdown", L"PlatformSpecific"
+@@ -185,6 +206,15 @@
+   // Hook the runtime service table
+   //
+   gRT->ResetSystem = RuntimeServiceResetSystem;
++#if defined (J250F_PLATFORM)
++  Status = gBS->CreateEventEx (
++                  EVT_NOTIFY_SIGNAL, TPL_NOTIFY, J250fConvertBreadcrumb, NULL,
++                  &gEfiEventVirtualAddressChangeGuid, &mBreadcrumbEvent
++                  );
++  if (EFI_ERROR (Status)) {
++    mBreadcrumb = NULL;
++  }
++#endif
+
+   //
+   // Now install the Reset RT AP on a new handle
+@@ -233,6 +263,20 @@
+ {
+   LIST_ENTRY          *Link;
+   RESET_NOTIFY_ENTRY  *Entry;
++#if defined (J250F_PLATFORM)
++  volatile J250F_RUNTIME_BREADCRUMB *Record = mBreadcrumb;
++
++  if (Record != NULL && Record->Magic == J250F_BREADCRUMB_MAGIC &&
++      (Record->Flags & J250F_BREADCRUMB_RESET) == 0) {
++    Record->ResetType = (UINT32)ResetType;
++    Record->AtRuntime = EfiAtRuntime ();
++    Record->ResetStatus = ResetStatus;
++    Record->ResetDataSize = DataSize;
++    MemoryFence ();
++    Record->Flags |= J250F_BREADCRUMB_RESET;
++    MemoryFence ();
++  }
++#endif
+
+   //
+   // Only do REPORT_STATUS_CODE() on first call to RuntimeServiceResetSystem()
+--- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
++++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
+@@ -30,6 +30,7 @@
+ [Packages]
+   MdePkg/MdePkg.dec
+   MdeModulePkg/MdeModulePkg.dec
++  QcomPkg/QcomPkg.dec
+
+ [LibraryClasses]
+   HwResetSystemLib                              ## MS_CHANGE - Ensure that only special drivers get linked against
+@@ -44,4 +45,5 @@
+   MemoryAllocationLib
+
+ [Guids]
++  gEfiEventVirtualAddressChangeGuid             ## CONSUMES
+   gEfiCapsuleVendorGuid                         ## SOMETIMES_CONSUMES   ## Variable:L"CapsuleUpdateData"

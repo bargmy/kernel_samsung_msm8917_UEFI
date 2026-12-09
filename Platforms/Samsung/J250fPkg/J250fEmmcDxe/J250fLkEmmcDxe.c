@@ -7,6 +7,7 @@
 #include <Guid/EventGroup.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/DebugLib.h>
@@ -34,6 +35,7 @@ extern EFI_STATUS EFIAPI J250fExt4PrepareWin81Boot(VOID);
 extern EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID);
 extern VOID EFIAPI J250fHandoffTraceStop(VOID);
 #include <J250fRamLog.h>
+#include <J250fRuntimeBreadcrumb.h>
 extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbTick(VOID);
@@ -285,6 +287,26 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     SerialPortWrite((UINT8 *)Text, Len);
   }
   J250fRamLogInit();
+  {
+    volatile J250F_RUNTIME_BREADCRUMB *Record =
+      (volatile J250F_RUNTIME_BREADCRUMB *)(UINTN)J250F_BREADCRUMB_BASE;
+    if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
+      Len = AsciiSPrint(Text, sizeof(Text),
+        "[RAMLOG] previous boot runtime: virtual-map=%u ResetSystem=%u\r\n",
+        (UINT32)((Record->Flags & J250F_BREADCRUMB_VIRTUAL_MAP) != 0),
+        (UINT32)((Record->Flags & J250F_BREADCRUMB_RESET) != 0));
+      SerialPortWrite((UINT8 *)Text, Len);
+      if ((Record->Flags & J250F_BREADCRUMB_RESET) != 0) {
+        Len = AsciiSPrint(Text, sizeof(Text),
+          "[RAMLOG] ResetSystem type=%u status=0x%Lx size=%Lu runtime=%u\r\n",
+          Record->ResetType, Record->ResetStatus, Record->ResetDataSize, Record->AtRuntime);
+        SerialPortWrite((UINT8 *)Text, Len);
+      }
+    }
+    Record->Flags = 0;
+    Record->Magic = J250F_BREADCRUMB_MAGIC;
+    MemoryFence();
+  }
   {
     UINT32 PreviousExitState = J250fRamLogPreviousExitState();
     if (PreviousExitState != 0) {
