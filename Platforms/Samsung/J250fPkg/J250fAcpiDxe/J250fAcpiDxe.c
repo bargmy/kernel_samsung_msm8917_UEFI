@@ -198,6 +198,22 @@ GpioI2cReadReg (
   return Ok;
 }
 
+STATIC BOOLEAN
+UsbUlpiWrite (
+  IN UINT8  Reg,
+  IN UINT8  Val
+  )
+{
+  MmioWrite32 (J250F_USB_BASE + 0x170U, 0x60000000U | ((UINT32)Reg << 16) | (UINT32)Val);
+  for (UINTN t = 0; t < 10000; t++) {
+    if ((MmioRead32 (J250F_USB_BASE + 0x170U) & 0x40000000U) == 0U) {
+      return TRUE;
+    }
+    MicroSecondDelay (1);
+  }
+  return FALSE;
+}
+
 STATIC VOID
 J250fEnableUsbHostHardware (
   VOID
@@ -245,7 +261,12 @@ J250fEnableUsbHostHardware (
   MmioWrite32 (J250F_USB_BASE + 0x090U, 0U);
   MmioWrite32 (J250F_USB_BASE + 0x098U, 8U);
   MmioWrite32 (J250F_USB_BASE + 0x1A8U, 0x13U);
-  MmioOr32 (J250F_USB_BASE + 0x184U, 1U << 12);
+  MmioWrite32 (
+    J250F_USB_BASE + 0x184U,
+    (MmioRead32 (J250F_USB_BASE + 0x184U) & 0x3FFFFFFFU) | 0x80001000U
+    );
+  UsbUlpiWrite (0x04U, 0x45U);
+  UsbUlpiWrite (0x0AU, 0x66U);
 
   DEBUG ((
     DEBUG_WARN,

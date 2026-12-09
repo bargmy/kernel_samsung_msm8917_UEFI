@@ -26,6 +26,8 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250USB", 1)
                 ABST, 32,
                 Offset (0x08),
                 AHMD, 32,
+                Offset (0xF4),
+                PRTS, 32,
                 Offset (0x118),
                 MODE, 32
             }
@@ -46,6 +48,7 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250USB", 1)
                         // Match the MSM EHCI driver's post-reset settings.
                         ABST = Zero
                         AHMD = 8
+                        PRTS = ((PRTS & 0x3FFFFFFF) | 0x80000000)
                         MODE = 0x13
                         Return (Zero)
                     }
