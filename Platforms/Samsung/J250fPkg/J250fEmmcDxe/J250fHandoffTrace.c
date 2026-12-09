@@ -137,20 +137,27 @@ STATIC UINT32 FindWindowsKernel(VOID) {
   UINTN MapSize = sizeof(mWindowsMemoryMap);
   UINTN MapKey, DescriptorSize, Offset;
   UINT32 DescriptorVersion;
+  UINT32 KernelBase = 0;
 
   if (mGetMemMap == NULL ||
       EFI_ERROR(mGetMemMap(&MapSize, (EFI_MEMORY_DESCRIPTOR *)mWindowsMemoryMap,
                           &MapKey, &DescriptorSize, &DescriptorVersion)) ||
       MapSize > sizeof(mWindowsMemoryMap) || DescriptorSize > MapSize ||
       DescriptorSize < sizeof(EFI_MEMORY_DESCRIPTOR) ||
-      DescriptorSize % sizeof(UINT64) != 0)
+      DescriptorSize % sizeof(UINT64) != 0) {
+    HANDOFF_MESSAGE("[WINDOWS MAP] could not read final descriptors\r\n");
     return 0;
+  }
 
+  HANDOFF_MESSAGE("[WINDOWS MAP] key=%u version=%u entries=%u\r\n",
+    (UINT32)MapKey, DescriptorVersion, (UINT32)(MapSize / DescriptorSize));
   for (Offset = 0; Offset + DescriptorSize <= MapSize; Offset += DescriptorSize) {
     CONST EFI_MEMORY_DESCRIPTOR *Entry = (CONST VOID *)((CONST UINT8 *)mWindowsMemoryMap + Offset);
     UINT64 Base, End;
 
-    if (Entry->Type != EfiLoaderData || Entry->PhysicalStart > MAX_UINT32 ||
+    HANDOFF_MESSAGE("[WINDOWS MAP] type=%u base=%Lx pages=%Lx attr=%Lx\r\n",
+      Entry->Type, Entry->PhysicalStart, Entry->NumberOfPages, Entry->Attribute);
+    if (KernelBase != 0 || Entry->Type != EfiLoaderData || Entry->PhysicalStart > MAX_UINT32 ||
         Entry->NumberOfPages > (SIZE_4GB - Entry->PhysicalStart) / EFI_PAGE_SIZE)
       continue;
     End = Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE;
@@ -159,12 +166,14 @@ STATIC UINT32 FindWindowsKernel(VOID) {
         CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
 
         if (BugCheck[0] == 0 && BugCheck[1] == 0 && BugCheck[2] == 0 &&
-            BugCheck[3] == 0 && BugCheck[4] == 0)
-          return (UINT32)Base;
+            BugCheck[3] == 0 && BugCheck[4] == 0) {
+          KernelBase = (UINT32)Base;
+          break;
+        }
       }
     }
   }
-  return 0;
+  return KernelBase;
 }
 
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {

@@ -32,7 +32,10 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     {"RAM Partition 2",   0xa8300000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
     {"Windows GOP Buffer", J250F_SHADOW_BASE, J250F_SHADOW_SIZE, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
     {"RAM Partition 2",   0xa8700000, 0x07900000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
-    {"RAM Partition 3",   0xc0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    /* Keep a 384 MiB contiguous bank for the two WinPE WIM allocations.
+       Reserve the upper 384 MiB while testing the Windows kernel handoff. */
+    {"RAM Partition 3",   0xc0000000, 0x18000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    {"Upper RAM Reserved",0xd8000000, 0x18000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 
     // Samsung DTS SMEM: reserved shared APPS/RPM memory, uncached device map.
     {"RPM SMEM", 0x86300000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
