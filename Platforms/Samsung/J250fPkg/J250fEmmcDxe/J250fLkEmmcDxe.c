@@ -346,7 +346,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
       for (W = 0; W < 5000; ++W) {
-        PyUsbPollDirect();
+        J250fPyUsbProcessJob();
         gBS->Stall(1000);
       }
       return EFI_SUCCESS;
@@ -358,12 +358,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     "PyUSB super-access session stays active.\r\n",Status,mPublished?"YES (read-only)":"NO");
   SerialPortWrite((UINT8*)Text,Len);
   while(!J250fAdbShellExitRequested()) {
-    EFI_STATUS Usb=J250fUsbGadgetPoll();
-    if(EFI_ERROR(Usb)){
-      J250fUsbGadgetStop();gBS->Stall(1000000);
-      (VOID)J250fUsbGadgetStart(J250fPyUsbIn);
-      J250fUsbGadgetSetOutHandler(J250fPyUsbOut);
-    }
+    J250fPyUsbProcessJob();
     gBS->Stall(1000);
   }
   /* Allow final WRTE/CLSE responses to drain before disconnecting. */

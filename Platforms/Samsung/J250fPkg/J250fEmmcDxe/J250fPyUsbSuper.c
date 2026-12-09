@@ -1,7 +1,7 @@
 /** @file
   Always-active PyUSB super-access protocol for J250F UEFI.
-  Provides generic memory read/write, command execution, EFI RAM staging/exec,
-  and system table inspection over EP0 vendor control transfers (0x40/0xC0).
+  EP0 handlers stay non-blocking: CMD_EXEC (0x84) and EFI_STAGE_EXEC (0x88)
+  queue jobs for J250fPyUsbProcessJob() at TPL_APPLICATION.
   SPDX-License-Identifier: GPL-2.0-only
 **/
 #include <Uefi.h>
@@ -15,6 +15,15 @@
 #define PYUSB_STAGE_MAX (4U * 1024U * 1024U)
 #define PYUSB_PKT_MAX   512U
 
+#define JOB_IDLE    0U
+#define JOB_QUEUED  1U
+#define JOB_RUNNING 2U
+#define JOB_DONE    3U
+
+#define JOB_NONE 0U
+#define JOB_CMD  1U
+#define JOB_EFI  2U
+
 extern EFI_STATUS EFIAPI J250fUsbDiagCommand(
   UINT16 Request, UINT16 Value, UINT16 Index, VOID *Output, UINTN *Length);
 
@@ -23,9 +32,14 @@ STATIC UINT64 mCursorAddr = 0;
 STATIC CHAR8 mCmdBuf[PYUSB_CMD_CAP];
 STATIC UINTN mCmdLen = 0;
 STATIC UINTN mCmdOff = 0;
+STATIC CHAR8 mPendingCmd[PYUSB_PKT_MAX];
 STATIC UINT8 *mStageBuf = NULL;
 STATIC UINTN mStageSize = 0;
 STATIC UINT32 mStatusFlags = 0;
+STATIC volatile UINT32 mJobState = JOB_IDLE;
+STATIC volatile UINT32 mJobType = JOB_NONE;
+STATIC EFI_STATUS mLastStatus = EFI_SUCCESS;
+STATIC UINT32 mHeartbeat = 0;
 
 VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags) {
   mParentHandle = ImageHandle;
@@ -34,6 +48,48 @@ VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags) {
 
 VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags) {
   mStatusFlags = Flags;
+}
+
+VOID EFIAPI J250fPyUsbTick(VOID) {
+  mHeartbeat++;
+}
+
+VOID EFIAPI J250fPyUsbProcessJob(VOID) {
+  UINT32 Type;
+  EFI_TPL Tpl;
+
+  Tpl = gBS->RaiseTPL(TPL_HIGH_LEVEL);
+  if (mJobState != JOB_QUEUED) {
+    gBS->RestoreTPL(Tpl);
+    return;
+  }
+  mJobState = JOB_RUNNING;
+  Type = mJobType;
+  gBS->RestoreTPL(Tpl);
+
+  if (Type == JOB_CMD) {
+    mCmdOff = 0;
+    mCmdLen = J250fAdbShellExecute(mPendingCmd, mCmdBuf, sizeof(mCmdBuf));
+    if (mCmdLen >= sizeof(mCmdBuf)) mCmdLen = sizeof(mCmdBuf) - 1U;
+    mCmdBuf[mCmdLen] = 0;
+    mLastStatus = EFI_SUCCESS;
+  } else if (Type == JOB_EFI) {
+    EFI_HANDLE Img = NULL;
+    EFI_STATUS S;
+    if (mStageBuf == NULL || mStageSize == 0) {
+      mLastStatus = EFI_NOT_READY;
+    } else {
+      S = gBS->LoadImage(FALSE, mParentHandle, NULL, mStageBuf, mStageSize, &Img);
+      if (!EFI_ERROR(S) && Img != NULL) {
+        S = gBS->StartImage(Img, NULL, NULL);
+      }
+      mLastStatus = S;
+    }
+  }
+
+  Tpl = gBS->RaiseTPL(TPL_HIGH_LEVEL);
+  mJobState = JOB_DONE;
+  gBS->RestoreTPL(Tpl);
 }
 
 EFI_STATUS EFIAPI J250fPyUsbIn(
@@ -79,22 +135,18 @@ EFI_STATUS EFIAPI J250fPyUsbIn(
     *Length = 4U + Chunk;
     return EFI_SUCCESS;
   }
-  case 0x88: { /* EFI_STAGE_EXEC: LoadImage + StartImage on staged buffer */
-    EFI_HANDLE Img = NULL;
-    EFI_STATUS S;
+  case 0x88: { /* EFI_STAGE_EXEC: queue async LoadImage+StartImage */
     UINT64 Status64;
     if (MaxLen < 8) return EFI_BUFFER_TOO_SMALL;
-    if (mStageBuf == NULL || mStageSize == 0) {
+    if (mJobState == JOB_QUEUED || mJobState == JOB_RUNNING) {
+      Status64 = (UINT64)EFI_ALREADY_STARTED;
+    } else if (mStageBuf == NULL || mStageSize == 0) {
       Status64 = (UINT64)EFI_NOT_READY;
-      CopyMem(Output, &Status64, 8);
-      *Length = 8;
-      return EFI_SUCCESS;
+    } else {
+      mJobType = JOB_EFI;
+      mJobState = JOB_QUEUED;
+      Status64 = (UINT64)EFI_SUCCESS;
     }
-    S = gBS->LoadImage(FALSE, mParentHandle, NULL, mStageBuf, mStageSize, &Img);
-    if (!EFI_ERROR(S) && Img != NULL) {
-      S = gBS->StartImage(Img, NULL, NULL);
-    }
-    Status64 = (UINT64)S;
     CopyMem(Output, &Status64, 8);
     *Length = 8;
     return EFI_SUCCESS;
@@ -110,6 +162,21 @@ EFI_STATUS EFIAPI J250fPyUsbIn(
     Info[5] = (UINT64)mStageSize;
     CopyMem(Output, Info, sizeof(Info));
     *Length = sizeof(Info);
+    return EFI_SUCCESS;
+  }
+  case 0x8B: { /* JOB_STATUS: [state, type, heartbeat, cmdLen, lastStatus, flags] */
+    UINT32 Head[4];
+    UINT64 Tail[2];
+    if (MaxLen < 32) return EFI_BUFFER_TOO_SMALL;
+    Head[0] = mJobState;
+    Head[1] = mJobType;
+    Head[2] = mHeartbeat;
+    Head[3] = (UINT32)mCmdLen;
+    Tail[0] = (UINT64)mLastStatus;
+    Tail[1] = (UINT64)mStatusFlags;
+    CopyMem(Output, Head, sizeof(Head));
+    CopyMem((UINT8 *)Output + sizeof(Head), Tail, sizeof(Tail));
+    *Length = 32;
     return EFI_SUCCESS;
   }
   default:
@@ -137,16 +204,19 @@ EFI_STATUS EFIAPI J250fPyUsbOut(
     }
     return EFI_SUCCESS;
   }
-  case 0x84: { /* CMD_EXEC: execute ASCII shell command */
-    CHAR8 Cmd[PYUSB_PKT_MAX];
+  case 0x84: { /* CMD_EXEC: queue ASCII command for worker loop */
     UINTN N = Length;
-    if (N >= sizeof(Cmd)) N = sizeof(Cmd) - 1U;
-    if (N > 0 && Input != NULL) CopyMem(Cmd, Input, N);
-    Cmd[N] = 0;
+    if (mJobState == JOB_QUEUED || mJobState == JOB_RUNNING) {
+      mLastStatus = EFI_ALREADY_STARTED;
+      return EFI_SUCCESS;
+    }
+    if (N >= sizeof(mPendingCmd)) N = sizeof(mPendingCmd) - 1U;
+    if (N > 0 && Input != NULL) CopyMem(mPendingCmd, Input, N);
+    mPendingCmd[N] = 0;
     mCmdOff = 0;
-    mCmdLen = J250fAdbShellExecute(Cmd, mCmdBuf, sizeof(mCmdBuf));
-    if (mCmdLen >= sizeof(mCmdBuf)) mCmdLen = sizeof(mCmdBuf) - 1U;
-    mCmdBuf[mCmdLen] = 0;
+    mCmdLen = 0;
+    mJobType = JOB_CMD;
+    mJobState = JOB_QUEUED;
     return EFI_SUCCESS;
   }
   case 0x86: { /* EFI_STAGE_RESET: allocate/reset 4MiB RAM staging buffer */

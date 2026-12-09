@@ -7,6 +7,7 @@ import argparse
 import pathlib
 import struct
 import sys
+import time
 
 VID = 0x1209
 PID = 0x8919
@@ -24,6 +25,10 @@ REQ_EFI_WRITE = 0x87
 REQ_EFI_EXEC = 0x88
 REQ_SYS_INFO = 0x89
 REQ_REBOOT = 0x8A
+REQ_JOB_STATUS = 0x8B
+
+JOB_STATES = {0: "IDLE", 1: "QUEUED", 2: "RUNNING", 3: "DONE"}
+JOB_TYPES = {0: "NONE", 1: "CMD", 2: "EFI"}
 
 
 def open_device(vid: int, pid: int):
@@ -52,9 +57,35 @@ def ctrl_out(dev, req: int, data: bytes = b"", value: int = 0, index: int = 0) -
     dev.ctrl_transfer(0x40, req, value, index, data, timeout=TIMEOUT_MS)
 
 
+def job_status(dev):
+    pkt = ctrl_in(dev, REQ_JOB_STATUS, 32)
+    state, jtype, hb, cmd_len, last_st, flags = struct.unpack("<4I2Q", pkt)
+    return {
+        "state": state,
+        "state_name": JOB_STATES.get(state, str(state)),
+        "type": jtype,
+        "type_name": JOB_TYPES.get(jtype, str(jtype)),
+        "heartbeat": hb,
+        "cmd_len": cmd_len,
+        "last_status": last_st,
+        "flags": flags,
+    }
+
+
+def wait_job_done(dev, timeout_s: float = 15.0):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        st = job_status(dev)
+        if st["state"] in (0, 3):
+            return st
+        time.sleep(0.02)
+    raise TimeoutError("Timed out waiting for async PyUSB job")
+
+
 def cmd_exec(dev, text: str) -> str:
     raw = text.encode("ascii", errors="replace")[:511]
     ctrl_out(dev, REQ_CMD_EXEC, raw)
+    wait_job_done(dev)
     chunks = []
     while True:
         pkt = ctrl_in(dev, REQ_CMD_READ, PKT_MAX)
@@ -89,7 +120,10 @@ def run_efi(dev, data: bytes) -> int:
     for off in range(0, len(data), PKT_MAX):
         ctrl_out(dev, REQ_EFI_WRITE, data[off:off + PKT_MAX])
     res = ctrl_in(dev, REQ_EFI_EXEC, 8)
-    return struct.unpack("<Q", res)[0]
+    q_status = struct.unpack("<Q", res)[0]
+    if q_status != 0:
+        return q_status
+    return wait_job_done(dev, timeout_s=60.0)["last_status"]
 
 
 RAMLOG_BASE = 0xA7F00000
@@ -112,6 +146,7 @@ def main() -> None:
 
     sub.add_parser("ping")
     sub.add_parser("info")
+    sub.add_parser("status")
     sub.add_parser("reboot")
     sub.add_parser("shell")
     sub.add_parser("ramlog", help="print RAM crash log of the previous and current boot")
@@ -146,6 +181,13 @@ def main() -> None:
         names = ("gST", "gBS", "gRT", "ImageHandle", "CursorAddr", "StageSize")
         for k, v in zip(names, vals):
             print(f"{k}: 0x{v:016x}")
+    elif a.action == "status":
+        st = job_status(dev)
+        print(
+            f"state={st['state_name']} type={st['type_name']} "
+            f"heartbeat={st['heartbeat']} cmd_len={st['cmd_len']} "
+            f"last_status=0x{st['last_status']:016x} flags=0x{st['flags']:08x}"
+        )
     elif a.action == "mem-read":
         data = mem_read(dev, a.addr, a.size)
         if a.out:
