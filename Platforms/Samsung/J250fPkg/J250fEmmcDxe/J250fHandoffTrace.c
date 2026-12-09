@@ -13,6 +13,7 @@
 #include <J250fRamLog.h>
 #include <J250fRuntimeBreadcrumb.h>
 #include "J250fWindowsBugCheck.h"
+#include "J250fCpu1Mon.h"
 
 STATIC EFI_IMAGE_LOAD mLoad;
 STATIC EFI_IMAGE_START mStart;
@@ -210,6 +211,7 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
        successful EBS; its callback restores these hooks before OS ownership. */
     HANDOFF_MESSAGE("[WP81 HANDOFF] ExitBootServices ENTER image=%p key=%u\r\n",
                     Image, (UINT32)MapKey);
+    J250fCpu1MonSnapshot("EBS");
     mLogging = FALSE;
   }
   Status = mExit(Image, MapKey);

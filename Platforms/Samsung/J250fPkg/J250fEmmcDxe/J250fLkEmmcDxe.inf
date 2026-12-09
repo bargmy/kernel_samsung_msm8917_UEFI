@@ -23,6 +23,7 @@
   J250fGopDiag.c
   J250fDeepDebug.c
   J250fEmmcDebug.c
+  J250fCpu1Mon.c
   Core/j250f_adb.c
   Core/j250f_emmc.c
   Core/j250f_board.c
@@ -34,6 +35,7 @@
 [LibraryClasses]
   SynchronizationLib
   ArmLib
+  ArmSmcLib
   HobLib
   UefiDriverEntryPoint
   J250fGopSupportLib

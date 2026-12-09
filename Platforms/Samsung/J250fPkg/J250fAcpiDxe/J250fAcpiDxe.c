@@ -77,7 +77,7 @@ typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER            Header;
   UINT32                                 LocalApicAddress;
   UINT32                                 Flags;
-  EFI_ACPI_5_1_GIC_STRUCTURE             Gicc[4];
+  EFI_ACPI_5_1_GIC_STRUCTURE             Gicc[1];
   EFI_ACPI_5_1_GIC_DISTRIBUTOR_STRUCTURE Gicd;
 } J250F_MADT;
 
@@ -108,7 +108,7 @@ typedef struct {
 
 STATIC CONST UINT8 mMinimalDsdt[] = {
   'D','S','D','T',
-  0xA0, 0x00, 0x00, 0x00, /* Length = 160 */
+  0x48, 0x00, 0x00, 0x00, /* Length = 72 */
   0x02,                   /* Revision = 2 */
   0x00,                   /* Checksum */
   'S','A','M','S','N','G',
@@ -116,13 +116,10 @@ STATIC CONST UINT8 mMinimalDsdt[] = {
   0x01, 0x00, 0x00, 0x00,
   'J','2','5','0',
   0x01, 0x00, 0x00, 0x00,
-  0x10, 0x4B, 0x07, '\\', '_', 'S', 'B', '_', /* Scope(\_SB), package length 123 */
-  J250F_CPU_DEVICE('0', 0),
-  J250F_CPU_DEVICE('1', 1),
-  J250F_CPU_DEVICE('2', 2),
-  J250F_CPU_DEVICE('3', 3)
+  0x10, 0x23, '\\', '_', 'S', 'B', '_', /* Scope(\_SB), package length 35 */
+  J250F_CPU_DEVICE('0', 0)
 };
-STATIC_ASSERT(sizeof(mMinimalDsdt) == 160, "DSDT header length must match AML size");
+STATIC_ASSERT(sizeof(mMinimalDsdt) == 72, "DSDT header length must match AML size");
 
 STATIC J250F_FADT mFadt;
 STATIC J250F_MADT mMadt;
@@ -168,7 +165,8 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt),
              EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
-  for (I = 0; I < 4; I++) {
+  /* Expose only the boot core while isolating Windows secondary CPU startup. */
+  for (I = 0; I < ARRAY_SIZE(mMadt.Gicc); I++) {
     mMadt.Gicc[I].Type = 0x0B;
     mMadt.Gicc[I].Length = sizeof(mMadt.Gicc[I]);
     mMadt.Gicc[I].CPUInterfaceNumber = I;

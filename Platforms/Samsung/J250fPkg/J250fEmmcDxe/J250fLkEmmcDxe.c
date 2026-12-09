@@ -26,6 +26,7 @@ extern EFI_STATUS EFIAPI J250fLogBoardWrite(EFI_LBA Lba, CONST VOID *Buffer);
 #include <Library/IoLib.h>
 #include "J250fUsbGadget.h"
 #include "J250fAdbShell.h"
+#include "J250fCpu1Mon.h"
 extern EFI_STATUS EFIAPI J250fUsbDiagCommand(UINT16,UINT16,UINT16,VOID*,UINTN*);
 extern VOID EFIAPI J250fWpInit(EFI_HANDLE Parent);
 extern EFI_STATUS EFIAPI J250fWpPrepareBds(VOID);
@@ -358,6 +359,8 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
   J250fRamLogMarker(0, TRUE);
   Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] DXE entry reached\r\n");
   J250fRamLogWrite(Text,Len);
+  J250fCpu1MonLogPrevious();
+  J250fCpu1MonStart();
   Len=AsciiSPrint(Text,sizeof(Text),"J250F: initializing eMMC (one-bit, 400kHz)...\r\n");
   SerialPortWrite((UINT8*)Text,Len);
   {
