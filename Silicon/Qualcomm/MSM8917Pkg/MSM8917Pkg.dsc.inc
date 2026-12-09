@@ -19,18 +19,10 @@
 
 [PcdsFixedAtBuild.common]
   gArmTokenSpaceGuid.PcdArmArchTimerFreqInHz|19200000
-!if $(PLATFORM_NAME) == J250F
-  # TimerDxe uses absolute GIC interrupt IDs. DT PPI indices are relative to 16.
-  gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|18
-  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|19
-  gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|20
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|17
-!else
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|2
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|3
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|4
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|1
-!endif
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x0B000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x0B002000
 
