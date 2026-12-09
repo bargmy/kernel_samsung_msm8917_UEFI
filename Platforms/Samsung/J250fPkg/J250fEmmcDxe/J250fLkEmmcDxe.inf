@@ -50,7 +50,6 @@
   PrintLib
   DevicePathLib
 [Protocols]
-  gJ250fIsoBootProtocolGuid     ## PRODUCES
   gEfiLoadedImageProtocolGuid
   gEfiCpuArchProtocolGuid
   gEfiGraphicsOutputProtocolGuid

@@ -16,7 +16,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/DfciPacketHeader.h>
 
 #include <Protocol/GraphicsOutput.h>
-#include <Protocol/J250fIsoBoot.h>
 #include <Protocol/SimpleTextInEx.h>
 #include <Protocol/Security2.h>
 #include <Library/BaseCryptLib.h>
@@ -998,40 +997,6 @@ STATIC EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *mHookedConInEx = NULL;
 STATIC EFI_CHECK_EVENT mOrigCheckEvent = NULL;
 STATIC BOOLEAN mFakeKeySent = FALSE;
 
-STATIC VOID
-Win81TryOpticalBootManager (
-  VOID
-  )
-{
-  J250F_ISO_BOOT_PROTOCOL *Optical;
-  EFI_DEVICE_PATH_PROTOCOL *Path;
-  EFI_HANDLE Device, Image = NULL;
-  EFI_STATUS Status;
-  VOID *Buffer;
-  UINTN Size;
-
-  Status = gBS->LocateProtocol(&gJ250fIsoBootProtocolGuid, NULL, (VOID **)&Optical);
-  if (EFI_ERROR(Status)) return;
-  Status = Optical->ReadBootManager(&Device, &Buffer, &Size);
-  Print(L"[WIN81] Read optical bootmgr.efi: %r\r\n", Status);
-  if (EFI_ERROR(Status)) return;
-  Path = FileDevicePath(Device, L"\\bootmgr.efi");
-  if (Path == NULL) {
-    gBS->FreePool(Buffer);
-    return;
-  }
-  Status = gBS->LoadImage(FALSE, gImageHandle, Path, Buffer, Size, &Image);
-  gBS->FreePool(Path);
-  gBS->FreePool(Buffer);
-  Print(L"[WIN81] Load optical bootmgr.efi: %r\r\n", Status);
-  if (!EFI_ERROR(Status)) {
-    Status = gBS->StartImage(Image, NULL, NULL);
-    Print(L"[WIN81] Optical bootmgr.efi returned: %r\r\n", Status);
-  } else if (Status == EFI_SECURITY_VIOLATION && Image != NULL) {
-    (VOID)gBS->UnloadImage(Image);
-  }
-}
-
 STATIC EFI_STATUS
 Win81SetCheckEvent (
   IN EFI_CHECK_EVENT CheckEvent
@@ -1157,7 +1122,6 @@ DeviceBootManagerAfterConsole (
       DEBUG ((DEBUG_ERROR,
         "[WP81] EndOfDxe signal %r, exact-donor trust hook %r.\n",
         EventStatus, TrustStatus));
-      Win81TryOpticalBootManager();
       {
         STATIC CONST CHAR16 * CONST Win81Paths[] = {
           L"\\efi\\boot\\bootarm.efi",

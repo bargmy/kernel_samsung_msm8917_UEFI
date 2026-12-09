@@ -70,7 +70,6 @@
   gDfciSettingsManagerVarNamespace
 
 [Protocols]
-  gJ250fIsoBootProtocolGuid       ## CONSUMES
   gMsOSKProtocolGuid                ## CONSUMES
   gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES

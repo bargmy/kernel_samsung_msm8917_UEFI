@@ -232,11 +232,13 @@ STATIC EFI_STATUS EFIAPI TraceAllocPages(
   IN EFI_ALLOCATE_TYPE Type, IN EFI_MEMORY_TYPE MemoryType,
   IN UINTN Pages, IN OUT EFI_PHYSICAL_ADDRESS *Memory) {
   EFI_STATUS Status = mAllocPages(Type, MemoryType, Pages, Memory);
-  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mAllocCalls < 4) {
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging &&
+      (mAllocCalls < 4 || Pages >= 256 || EFI_ERROR(Status))) {
     mLogging = TRUE;
     mAllocCalls++;
-    HANDOFF_MESSAGE("[WP81 HANDOFF] AllocPages #%u type=%u pages=%u -> %r\r\n",
-                    mAllocCalls, (UINT32)Type, (UINT32)Pages, Status);
+    HANDOFF_MESSAGE("[WP81 HANDOFF] AllocPages #%u type=%u pages=%u address=%Lx -> %r\r\n",
+                    mAllocCalls, (UINT32)Type, (UINT32)Pages,
+                    !EFI_ERROR(Status) && Memory != NULL ? *Memory : 0ULL, Status);
     mLogging = FALSE;
   }
   return Status;

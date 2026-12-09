@@ -24,8 +24,10 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     /* Continuous Splash Hardware Framebuffer (Samsung J250F Rev00-Rev04, 540x960 32bpp) */
     {"Display Reserved",  0xa8000000, 0x00300000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
 
-    /* Upper DRAM: Conservative 256 MB slice above Framebuffer */
-    {"RAM Partition 2",   0xa8300000, 0x10000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    /* Physical banks reported by the J250F kernel. DRAM ends at 0xb0000000
+       in the lower bank and resumes at 0xc0000000. */
+    {"RAM Partition 2",   0xa8300000, 0x07d00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    {"RAM Partition 3",   0xc0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
 
     // Samsung DTS SMEM: reserved shared APPS/RPM memory, uncached device map.
     {"RPM SMEM", 0x86300000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
