@@ -35,6 +35,8 @@ extern VOID EFIAPI J250fHandoffTraceStop(VOID);
 #include <J250fRamLog.h>
 extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
+extern VOID EFIAPI J250fPyUsbTick(VOID);
+extern VOID EFIAPI J250fPyUsbProcessJob(VOID);
 extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
 extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINTN);
 
@@ -48,6 +50,7 @@ STATIC EFI_GUID mPyUsbPollProtocolGuid = {
 STATIC VOID EFIAPI PyUsbPollDirect(VOID) {
   if (mUsbPollBusy) return;
   mUsbPollBusy = TRUE;
+  J250fPyUsbTick();
   (VOID)J250fUsbGadgetPoll();
   mUsbPollBusy = FALSE;
 }
