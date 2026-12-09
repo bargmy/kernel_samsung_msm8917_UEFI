@@ -24,6 +24,7 @@ typedef struct {
   UINT8 PanelColumn;
   UINT32 PanelRevision;
   CHAR8 PanelText[J250F_PANEL_LOG_LINES][J250F_PANEL_LOG_COLUMNS];
+  UINT32 ReservedPanel;
   BOOLEAN SuppressSerial; /* suppress duplicate CAPTURE inside a console tee */
   UINTN SuppressCpu;
   /* Installed only by the resident DXE, cleared and Stopped at EBS.
@@ -31,6 +32,8 @@ typedef struct {
   J250F_TEXT_FLUSH Flush;
   UINT8 Data[J250F_TEXT_LOG_BYTES];
 } J250F_TEXT_LOG;
+
+STATIC_ASSERT(sizeof(J250F_TEXT_LOG) % 8 == 0, "Text log must fit an aligned GUID HOB");
 
 STATIC inline VOID J250fTextDropped(J250F_TEXT_LOG *Log, UINTN Length) {
   UINT32 Old, New;
