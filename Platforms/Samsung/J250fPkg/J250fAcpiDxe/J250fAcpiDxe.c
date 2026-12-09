@@ -63,11 +63,11 @@ GpioI2cStart (
 {
   GpioI2cSetLine (Sda, TRUE);
   GpioI2cSetLine (Scl, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Sda, FALSE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Scl, FALSE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
 }
 
 STATIC VOID
@@ -77,11 +77,11 @@ GpioI2cStop (
   )
 {
   GpioI2cSetLine (Sda, FALSE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Scl, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Sda, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
 }
 
 STATIC BOOLEAN
@@ -94,19 +94,19 @@ GpioI2cWriteByte (
   BOOLEAN Ack;
   for (UINTN i = 0; i < 8; i++) {
     GpioI2cSetLine (Sda, (Data & (0x80U >> i)) != 0U);
-    MicroSecondDelay (5);
+    MicroSecondDelay (10);
     GpioI2cSetLine (Scl, TRUE);
-    MicroSecondDelay (5);
+    MicroSecondDelay (10);
     GpioI2cSetLine (Scl, FALSE);
-    MicroSecondDelay (5);
+    MicroSecondDelay (10);
   }
   GpioI2cSetLine (Sda, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Scl, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   Ack = !GpioI2cReadSda (Sda);
   GpioI2cSetLine (Scl, FALSE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   return Ack;
 }
 
@@ -120,21 +120,21 @@ GpioI2cReadByte (
   UINT8 Val = 0;
   GpioI2cSetLine (Sda, TRUE);
   for (UINTN i = 0; i < 8; i++) {
-    MicroSecondDelay (5);
+    MicroSecondDelay (10);
     GpioI2cSetLine (Scl, TRUE);
-    MicroSecondDelay (5);
+    MicroSecondDelay (10);
     if (GpioI2cReadSda (Sda)) {
       Val |= (UINT8)(0x80U >> i);
     }
     GpioI2cSetLine (Scl, FALSE);
   }
   GpioI2cSetLine (Sda, !SendAck);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Scl, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   GpioI2cSetLine (Scl, FALSE);
   GpioI2cSetLine (Sda, TRUE);
-  MicroSecondDelay (5);
+  MicroSecondDelay (10);
   return Val;
 }
 
@@ -209,12 +209,21 @@ J250fEnableUsbHostHardware (
   Ok = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x25);
   DEBUG ((DEBUG_WARN, "[USB] MUIC MANSW1=0x25: %d\n", Ok));
   if (GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal)) {
-    Ok = GpioI2cWriteReg (16, 17, 0x25, 0x02, (UINT8)(RegVal & ~(1U << 4)));
-    DEBUG ((DEBUG_WARN, "[USB] MUIC CTRL=0x%02x: %d\n", (UINT8)(RegVal & ~(1U << 4)), Ok));
+    UINT8 NewCtrl = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
+    Ok = GpioI2cWriteReg (16, 17, 0x25, 0x02, NewCtrl);
+    DEBUG ((DEBUG_WARN, "[USB] MUIC CTRL=0x%02x: %d\n", NewCtrl, Ok));
   }
 
-  /* SM5703 Charger (0x49 on GPIO18/19): enable 5V OTG boost (CNTL[2:0]=0x07) */
-  if (GpioI2cReadReg (18, 19, 0x49, 0x0C, &RegVal)) {
+  /* SM5703 Charger (0x49 on GPIO18/19): set 5.0V boost (FLEDCNTL6[3:0]=0x0A) and OTG mode (CNTL[2:0]=0x07) */
+  RegVal = 0;
+  if (GpioI2cReadReg (18, 19, 0x49, 0x19, &RegVal)) {
+    GpioI2cWriteReg (18, 19, 0x49, 0x19, (UINT8)((RegVal & ~0x0FU) | 0x0AU));
+  } else {
+    GpioI2cWriteReg (18, 19, 0x49, 0x19, 0x0AU);
+  }
+  RegVal = 0x55;
+  GpioI2cReadReg (18, 19, 0x49, 0x0C, &RegVal);
+  {
     UINT8 NewVal = (UINT8)((RegVal & ~0x07U) | 0x07U);
     Ok = GpioI2cWriteReg (18, 19, 0x49, 0x0C, NewVal);
     DEBUG ((DEBUG_WARN, "[USB] SM5703 CNTL 0x%02x->0x%02x: %d\n", RegVal, NewVal, Ok));
