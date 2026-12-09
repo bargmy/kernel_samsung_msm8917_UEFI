@@ -321,15 +321,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
      firmware exit. Connect the read-only physical disk recursively first. */
   if (!EFI_ERROR(Status) && mPublished) {
     EFI_STATUS Connect = gBS->ConnectController(mDisk.Handle, NULL, NULL, TRUE);
-    EFI_STATUS LogStatus = J250fLogPrepareOnly();
     EFI_STATUS IsoStatus = J250fIsoMount();
     Len = AsciiSPrint(Text, sizeof(Text),
-      "Read-only partition/filesystem connection: %r, log: %r, ISO mount: %r\r\n",
-      Connect, LogStatus, IsoStatus);
+      "Read-only partition/filesystem connection: %r, ISO mount: %r\r\n",
+      Connect, IsoStatus);
     SerialPortWrite((UINT8 *)Text, Len);
     J250fRamLogWrite(Text, Len);
     J250fRamLogMarker(1, !EFI_ERROR(IsoStatus));
-    gBS->Stall(6000000);
   }
   /* Boot directly from extracted /sdcard/win81rt_recovery on userdata ext4.
      Return EFI_SUCCESS when found so DeviceBootManagerAfterConsole signals

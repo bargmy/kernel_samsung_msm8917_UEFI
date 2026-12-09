@@ -294,6 +294,61 @@ STATIC EFI_STATUS NoPublicDisks (VOID) {
   return Status == EFI_NOT_FOUND ? EFI_SUCCESS : Status;
 }
 
+EFI_STATUS EFIAPI J250fWpPrivateStageIso (UINT64 *IsoSize) {
+  EFI_STATUS Status;
+  UINT64 Start = 0, End = 0;
+  EXT4_NODE Cur;
+  UINT32 Inode;
+  STATIC CONST CHAR16 * CONST PathParts[] = { L"media", L"0", L"win81rt.iso" };
+  UINTN I;
+  if (IsoSize == NULL) return EFI_INVALID_PARAMETER;
+  if (mBacking.Staged && mBacking.Files[0].Size > 0) {
+    *IsoSize = mBacking.Files[0].Size;
+    return EFI_SUCCESS;
+  }
+  J250fWpPrivateRelease();
+  Status = LocateRawDisk();
+  if (EFI_ERROR(Status)) goto Fail;
+  Status = LocateUserdata(&Start, &End);
+  if (EFI_ERROR(Status)) goto Fail;
+  mBacking.PhysicalStart = Start;
+  mBacking.Media.MediaId = 1;
+  mBacking.Media.MediaPresent = TRUE;
+  mBacking.Media.LogicalPartition = TRUE;
+  mBacking.Media.ReadOnly = TRUE;
+  mBacking.Media.BlockSize = WP_SECTOR_SIZE;
+  mBacking.Media.IoAlign = mBacking.Raw->Media->IoAlign;
+  mBacking.Media.LastBlock = End - Start;
+  mBacking.Io.Revision = EFI_BLOCK_IO_PROTOCOL_REVISION;
+  mBacking.Io.Media = &mBacking.Media;
+  mBacking.Io.Reset = BackingReset;
+  mBacking.Io.ReadBlocks = BackingRead;
+  mBacking.Io.WriteBlocks = BackingWrite;
+  mBacking.Io.FlushBlocks = BackingFlush;
+  mBacking.Ext4.Disk = &mBacking.Io;
+  Status = Ext4Probe(&mBacking.Ext4);
+  if (EFI_ERROR(Status)) goto Fail;
+  Status = Ext4LoadInode(&mBacking.Ext4, 2, &Cur);
+  if (EFI_ERROR(Status)) goto Fail;
+  for (I = 0; I < 3; I++) {
+    Status = Ext4Lookup(&mBacking.Ext4, &Cur, PathParts[I], &Inode);
+    if (EFI_ERROR(Status)) goto Fail;
+    Status = Ext4LoadInode(&mBacking.Ext4, Inode, &Cur);
+    if (EFI_ERROR(Status)) goto Fail;
+  }
+  if ((Cur.Mode & 0xf000) != 0x8000 || Cur.Size < 2048ULL) {
+    Status = EFI_UNSUPPORTED;
+    goto Fail;
+  }
+  mBacking.Files[0] = Cur;
+  mBacking.Staged = TRUE;
+  *IsoSize = Cur.Size;
+  return EFI_SUCCESS;
+Fail:
+  J250fWpPrivateRelease();
+  return Status;
+}
+
 EFI_STATUS EFIAPI J250fLogPrepareOnly (VOID) {
   EFI_STATUS Status;
   UINT64 Start = 0, End = 0;
