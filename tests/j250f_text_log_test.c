@@ -20,6 +20,7 @@ STATIC EFI_SYSTEM_TABLE System;
 EFI_BOOT_SERVICES *gBS=&Services;
 EFI_SYSTEM_TABLE *gST=&System;
 EFI_GUID gEfiEventReadyToBootGuid, gEfiEventExitBootServicesGuid;
+EFI_GUID gJ250fDisplaySyncProtocolGuid;
 EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) { return EFI_SUCCESS; }
 VOID EFIAPI J250fHandoffTraceStop(VOID) {}
 STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL Console;
@@ -30,9 +31,23 @@ STATIC UINT8 Records[2048][512];
 STATIC UINT32 Written, Attempts, OriginalCalls;
 STATIC EFI_STATUS NextWrite=EFI_SUCCESS;
 STATIC BOOLEAN TickOnRestore;
+STATIC UINT8 PreviousFrame[J250F_SHADOW_HEIGHT * J250F_FRAME_ROW_BYTES];
+STATIC BOOLEAN FrameAvailable;
+
+STATIC CONST UINT8 *EFIAPI GetTestFrame(VOID) { return PreviousFrame; }
+STATIC J250F_DISPLAY_SYNC_PROTOCOL Display = { NULL, NULL, GetTestFrame };
+
+STATIC EFI_STATUS EFIAPI Locate(EFI_GUID *Guid, VOID *Registration, VOID **Interface) {
+  (VOID)Registration;
+  if (Guid != &gJ250fDisplaySyncProtocolGuid || !FrameAvailable)
+    return EFI_NOT_FOUND;
+  *Interface = &Display;
+  return EFI_SUCCESS;
+}
 
 VOID *EFIAPI CopyMem(VOID *D, CONST VOID *S, UINTN N) { return memcpy(D,S,N); }
 VOID *EFIAPI SetMem(VOID *D, UINTN N, UINT8 V) { return memset(D,V,N); }
+VOID *EFIAPI ZeroMem(VOID *D, UINTN N) { return memset(D,0,N); }
 VOID EFIAPI MemoryFence(VOID) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 UINT32 EFIAPI InterlockedCompareExchange32(volatile UINT32 *V, UINT32 Compare, UINT32 Exchange) {
   __atomic_compare_exchange_n(V,&Compare,Exchange,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST); return Compare;
@@ -79,11 +94,13 @@ STATIC VOID Fixture(VOID) {
   Hob.Log.Magic=J250F_TEXT_LOG_MAGIC;
   Services.RaiseTPL=Raise; Services.RestoreTPL=Restore; Services.CreateEventEx=EventEx;
   Services.CreateEvent=Event; Services.SetTimer=Timer; Services.CloseEvent=Close;
+  Services.LocateProtocol=Locate;
   Console.OutputString=Original; System.ConOut=System.StdErr=&Console;
   mLog=NULL; mFlushing=FALSE; mOutputCount=0; mTimer=mReady=mExit=NULL;
   Cpu=0; Irqs=TRUE; CurrentTpl=TPL_APPLICATION; Written=Attempts=OriginalCalls=0;
   NextWrite=EFI_SUCCESS;
   TickOnRestore=FALSE;
+  FrameAvailable=FALSE;
   CHECK(J250fLogInstall(0)==EFI_SUCCESS); CHECK(Console.OutputString==TeeOutput); CHECK(mOutputCount==1);
   Written=Attempts=0; /* Ignore the session banner for subsequent assertions. */
 }
@@ -126,6 +143,15 @@ int main(int argc, char **argv) {
   CHECK(mLog->Stopped && mLog->Flush==NULL && Console.OutputString==Original);
   Tick(NULL,NULL); CHECK(Attempts==Start);
   Fixture(); mLog->Head=J250F_TEXT_LOG_BYTES; QueueBytes((UINT8 *)"bad",3); CHECK(mLog->Stopped);
+  Fixture(); Start=mSector;
+  FrameAvailable=TRUE;
+  PreviousFrame[0]=0x81;
+  LogPreviousWindowsFrame();
+  STATIC CONST CHAR8 FrameStart[]="[WINDOWS FRAME 540x960, 1 bit per pixel]\r\n81";
+  STATIC CONST CHAR8 FrameEnd[]="[WINDOWS FRAME END]\r\n";
+  CHECK(!memcmp(Records[Start]+32,FrameStart,sizeof(FrameStart)-1));
+  CHECK(!memcmp(Records[mSector-1]+32,FrameEnd,sizeof(FrameEnd)-1));
+  CHECK(!mLog->Dropped && mLog->Head==mLog->Tail);
   puts("text tee, UTF-8, exact lengths, queue bounds, TPL, retries, recursion and EBS: PASS");
   return 0;
 }

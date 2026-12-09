@@ -42,7 +42,7 @@ STATIC VOID EFIAPI BeginDisplay(VOID) {
   CHECK(PanelSuppressed);
   ++DisplayStarts;
 }
-STATIC J250F_DISPLAY_SYNC_PROTOCOL Display = { NULL, BeginDisplay };
+STATIC J250F_DISPLAY_SYNC_PROTOCOL Display = { NULL, BeginDisplay, NULL };
 
 UINTN EFIAPI AsciiSPrint(CHAR8 *Out,UINTN Size,CONST CHAR8 *Format,...) {
   UINTN N=strlen(Format); if(N>=Size) N=Size-1; memcpy(Out,Format,N); Out[N]=0; return N;
