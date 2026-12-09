@@ -23,6 +23,12 @@ typedef struct {
   UINT32 Heartbeat;  /* 0x18 */
   UINT32 CntpctLo;   /* 0x1C */
   UINT32 CntpctHi;   /* 0x20 */
+  UINT32 UsbHandoff; /* 0x24 */
+  UINT32 UsbState;   /* 0x28 */
+  UINT32 UsbResets;  /* 0x2C */
+  UINT32 UsbSetups;  /* 0x30 */
+  UINT32 WdtEn;      /* 0x34 */
+  UINT32 WdtSts;     /* 0x38 */
 } J250F_CPU1_MAILBOX;
 
 typedef struct {
@@ -39,7 +45,7 @@ typedef struct {
   UINT32 Ifar;            /* 0x34 */
 } J250F_CPU1_CRASH_RECORD;
 
-STATIC_ASSERT (sizeof (J250F_CPU1_MAILBOX) == 36, "J250F_CPU1_MAILBOX size mismatch");
+STATIC_ASSERT (sizeof (J250F_CPU1_MAILBOX) == 60, "J250F_CPU1_MAILBOX size mismatch");
 STATIC_ASSERT (sizeof (J250F_CPU1_CRASH_RECORD) == 56, "J250F_CPU1_CRASH_RECORD size mismatch");
 
 VOID
@@ -58,6 +64,12 @@ VOID
 EFIAPI
 J250fCpu1MonSnapshot (
   IN CONST CHAR8  *Tag
+  );
+
+VOID
+EFIAPI
+J250fCpu1MonSignalUsbHandoff (
+  VOID
   );
 
 #endif

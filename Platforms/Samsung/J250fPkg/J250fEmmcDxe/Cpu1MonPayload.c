@@ -1,0 +1,443 @@
+/** @file
+  Freestanding ARM32 CPU1 monitor payload for MSM8917 (J250F).
+  Compiled to flat binary at 0xD8000000 (Upper RAM Reserved, MMU off)
+  and embedded into J250fCpu1MonPayload.h.
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+#include <stdint.h>
+
+#define CPU1_MAILBOX_MAGIC 0x43505531U /* "CPU1" */
+#define CPU1_CRASH_BASE    0xD8001100U
+
+/* Static DMA buffers in Upper RAM Reserved (uncached while CPU1 MMU is off) */
+#define DMA_QH_BASE     0xD8004000U
+#define DMA_TD_IN_BASE  0xD8005000U
+#define DMA_TD_OUT_BASE 0xD8005040U
+#define DMA_BUF_BASE    0xD8006000U
+
+/* MSM8917 ChipIdea USB2 controller */
+#define USB_BASE     0x078DB000U
+#define USBCMD       0x140U
+#define USBSTS       0x144U
+#define USBINTR      0x148U
+#define DEVICEADDR   0x154U
+#define ENDPOINTLIST 0x158U
+#define PORTSC       0x184U
+#define GENCONFIG2   0x0A0U
+#define USBMODE      0x1A8U
+#define SETUPSTAT    0x1ACU
+#define EPPRIME      0x1B0U
+#define EPFLUSH      0x1B4U
+#define EPCOMPLETE   0x1BCU
+#define EPCTRL0      0x1C0U
+
+#define STS_RESET       (1U << 6)
+#define STS_PORT_CHANGE (1U << 2)
+#define STS_USB         1U
+#define STS_ERROR       (1U << 1)
+#define CMD_RUN         1U
+#define CMD_RESET       2U
+#define CMD_TRIPWIRE    (1U << 13)
+#define CMD_ITC         (1U << 19)
+#define CMD_SESSVALID   (1U << 25)
+#define QH_IOS          (1U << 15)
+#define QH_ZLT          (1U << 29)
+#define TD_ACTIVE       (1U << 7)
+#define TD_IOC          (1U << 15)
+#define TD_TERMINATE    1U
+#define RX0             1U
+#define TX0             (1U << 16)
+
+/* MSM8917 APCS Watchdog (qcom,wdt@b017000) */
+#define WDT0_RST 0x0B017004U
+#define WDT0_EN  0x0B017008U
+#define WDT0_STS 0x0B01700CU
+
+/* Vendor requests */
+#define REQ_PING        0x80U
+#define REQ_SET_ADDR    0x81U
+#define REQ_MEM_READ    0x82U
+#define REQ_MEM_WRITE   0x83U
+#define REQ_CPU1_STATUS 0x90U
+#define REQ_CPU1_WDT    0x91U
+
+typedef struct {
+  uint32_t Magic;      /* 0x00 */
+  uint32_t Version;    /* 0x04 */
+  uint32_t State;      /* 0x08 */
+  uint32_t Mpidr;      /* 0x0C */
+  uint32_t Cpsr;       /* 0x10 */
+  uint32_t Sctlr;      /* 0x14 */
+  uint32_t Heartbeat;  /* 0x18 */
+  uint32_t CntpctLo;   /* 0x1C */
+  uint32_t CntpctHi;   /* 0x20 */
+  uint32_t UsbHandoff; /* 0x24 */
+  uint32_t UsbState;   /* 0x28 */
+  uint32_t UsbResets;  /* 0x2C */
+  uint32_t UsbSetups;  /* 0x30 */
+  uint32_t WdtEn;      /* 0x34 */
+  uint32_t WdtSts;     /* 0x38 */
+} CPU1_MAILBOX;
+
+typedef struct __attribute__((packed)) {
+  uint8_t  Type;
+  uint8_t  Request;
+  uint16_t Value;
+  uint16_t Index;
+  uint16_t Length;
+} USB_SETUP;
+
+typedef struct {
+  volatile uint32_t Config;
+  volatile uint32_t Current;
+  volatile uint32_t Next;
+  volatile uint32_t Info;
+  volatile uint32_t Page[5];
+  volatile uint32_t Reserved0;
+  volatile uint8_t  Setup[8];
+  volatile uint32_t Reserved[4];
+} USB_QH;
+
+typedef struct {
+  volatile uint32_t Next;
+  volatile uint32_t Info;
+  volatile uint32_t Page[5];
+  volatile uint32_t Reserved;
+} USB_TD;
+
+void cpu1_main(volatile CPU1_MAILBOX *mbox);
+
+__attribute__((section(".text.entry"), naked))
+void _start(volatile CPU1_MAILBOX *mbox) {
+  __asm__ volatile(
+    "cpsid aif\n"
+    "add sp, r0, #0x3000\n"
+    "b cpu1_main\n"
+  );
+}
+
+static inline uint32_t mmio_read(uint32_t addr) {
+  return *(volatile uint32_t *)addr;
+}
+
+static inline void mmio_write(uint32_t addr, uint32_t val) {
+  *(volatile uint32_t *)addr = val;
+}
+
+static inline void dsb_sy(void) {
+  __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void zero_mem(volatile void *dst, uint32_t len) {
+  volatile uint8_t *p = (volatile uint8_t *)dst;
+  for (uint32_t i = 0; i < len; i++) {
+    p[i] = 0;
+  }
+}
+
+static void copy_mem(volatile void *dst, const volatile void *src, uint32_t len) {
+  volatile uint8_t *d = (volatile uint8_t *)dst;
+  const volatile uint8_t *s = (const volatile uint8_t *)src;
+  for (uint32_t i = 0; i < len; i++) {
+    d[i] = s[i];
+  }
+}
+
+static const uint8_t kDevDesc[] = {
+  18, 1, 0x00, 0x02, 0, 0, 0, 64,
+  0x09, 0x12, 0x19, 0x89, 0x02, 0x00, 1, 2, 3, 1
+};
+
+static const uint8_t kCfgDesc[] = {
+  9, 2, 18, 0, 1, 1, 0, 0x80, 50,
+  9, 4, 0, 0, 0, 0xFF, 0x00, 0x00, 0
+};
+
+static const uint8_t kStr0[] = {4, 3, 0x09, 0x04};
+static const uint8_t kStr1[] = {16, 3, 'S',0,'a',0,'m',0,'s',0,'u',0,'n',0,'g',0};
+static const uint8_t kStr2[] = {16, 3, 'C',0,'P',0,'U',0,'1',0,'M',0,'O',0,'N',0};
+static const uint8_t kStr3[] = {16, 3, 'C',0,'P',0,'U',0,'1',0,'M',0,'O',0,'N',0};
+static const uint8_t kMsOsStr[] = {
+  18, 3, 'M',0,'S',0,'F',0,'T',0,'1',0,'0',0,'0',0, 0x20, 0x00
+};
+static const uint8_t kMsCompat[] = {
+  40,0,0,0, 0,1, 4,0, 1, 0,0,0,0,0,0,0,
+  0, 1, 'W','I','N','U','S','B',0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0
+};
+
+static uint32_t g_cur_addr = 0;
+static uint8_t g_rx_pending = 0;
+static uint8_t g_need_status_out = 0;
+static USB_SETUP g_rx_setup;
+
+static void usb_prime(uint32_t ep_bit, volatile USB_TD *td, uint32_t len, uint32_t buf) {
+  volatile USB_QH *qh = (volatile USB_QH *)DMA_QH_BASE;
+  uint32_t idx = (ep_bit == TX0) ? 1U : 0U;
+
+  td->Next = TD_TERMINATE;
+  td->Info = ((len & 0x7FFFU) << 16) | TD_IOC | TD_ACTIVE;
+  td->Page[0] = buf;
+  td->Page[1] = (buf + 0x1000U) & ~0xFFFU;
+  td->Page[2] = 0;
+  td->Page[3] = 0;
+  td->Page[4] = 0;
+
+  qh[idx].Next = (uint32_t)(uintptr_t)td;
+  qh[idx].Info = 0;
+  dsb_sy();
+  mmio_write(USB_BASE + EPPRIME, ep_bit);
+}
+
+static void usb_send_ep0(const volatile void *data, uint32_t len, uint16_t max_len) {
+  volatile uint8_t *buf = (volatile uint8_t *)DMA_BUF_BASE;
+  volatile USB_TD *td_in = (volatile USB_TD *)DMA_TD_IN_BASE;
+
+  if (len > max_len) len = max_len;
+  if (len > 512U) len = 512U;
+  if (data != (const volatile void *)0 && len > 0U) copy_mem(buf, data, len);
+  usb_prime(TX0, td_in, len, DMA_BUF_BASE);
+  if (len > 0) g_need_status_out = 1;
+}
+
+static void usb_stall_ep0(void) {
+  uint32_t v = mmio_read(USB_BASE + EPCTRL0);
+  mmio_write(USB_BASE + EPCTRL0, v | (1U << 16) | 1U);
+}
+
+static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
+  volatile USB_QH *qh = (volatile USB_QH *)DMA_QH_BASE;
+
+  mmio_write(USB_BASE + DEVICEADDR, 0);
+  mmio_write(USB_BASE + SETUPSTAT, mmio_read(USB_BASE + SETUPSTAT));
+  mmio_write(USB_BASE + EPCOMPLETE, mmio_read(USB_BASE + EPCOMPLETE));
+  while (mmio_read(USB_BASE + EPPRIME) != 0) {}
+  mmio_write(USB_BASE + EPFLUSH, 0xFFFFFFFFU);
+  while (mmio_read(USB_BASE + EPFLUSH) != 0) {}
+
+  zero_mem(qh, 2U * sizeof(USB_QH));
+  qh[0].Config = (64U << 16) | QH_IOS | QH_ZLT;
+  qh[0].Next = TD_TERMINATE;
+  qh[1].Config = (64U << 16) | QH_ZLT;
+  qh[1].Next = TD_TERMINATE;
+  dsb_sy();
+
+  g_rx_pending = 0;
+  g_need_status_out = 0;
+  mbox->UsbResets++;
+}
+
+static void usb_init(volatile CPU1_MAILBOX *mbox) {
+  uint32_t t;
+  mbox->UsbState = 1;
+
+  mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
+  for (t = 0; t < 100000U && (mmio_read(USB_BASE + USBCMD) & CMD_RUN); t++) {}
+
+  mmio_write(USB_BASE + USBCMD, CMD_RESET);
+  for (t = 0; t < 200000U && (mmio_read(USB_BASE + USBCMD) & CMD_RESET); t++) {}
+
+  mmio_write(USB_BASE + USBMODE, 0x0A); /* Device mode + SLOM */
+  mmio_write(USB_BASE + GENCONFIG2, mmio_read(USB_BASE + GENCONFIG2) | (1U << 4));
+  mmio_write(USB_BASE + PORTSC, mmio_read(USB_BASE + PORTSC) & ~(1U << 24));
+  mmio_write(USB_BASE + ENDPOINTLIST, DMA_QH_BASE);
+  mmio_write(USB_BASE + USBINTR, 0);
+  mmio_write(USB_BASE + USBSTS, 0xFFFFFFFFU);
+
+  usb_reset_bus(mbox);
+  mmio_write(USB_BASE + USBCMD, CMD_RUN | CMD_ITC | CMD_SESSVALID);
+  mbox->UsbState = 2;
+}
+
+static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
+  volatile uint8_t *buf = (volatile uint8_t *)DMA_BUF_BASE;
+  volatile USB_TD *td_out = (volatile USB_TD *)DMA_TD_OUT_BASE;
+
+  mbox->UsbSetups++;
+
+  if ((s->Type & 0x60U) == 0x00U) {
+    switch (s->Request) {
+    case 0: /* GET_STATUS */
+      buf[0] = 0;
+      buf[1] = 0;
+      usb_send_ep0(buf, 2, s->Length);
+      return;
+    case 5: /* SET_ADDRESS */
+      mmio_write(USB_BASE + DEVICEADDR, ((uint32_t)(s->Value & 0x7FU) << 25) | (1U << 24));
+      usb_send_ep0(0, 0, 0);
+      return;
+    case 6: /* GET_DESCRIPTOR */
+      switch (s->Value >> 8) {
+      case 1: usb_send_ep0(kDevDesc, sizeof(kDevDesc), s->Length); return;
+      case 2: usb_send_ep0(kCfgDesc, sizeof(kCfgDesc), s->Length); return;
+      case 3:
+        switch (s->Value & 0xFFU) {
+        case 0: usb_send_ep0(kStr0, sizeof(kStr0), s->Length); return;
+        case 1: usb_send_ep0(kStr1, sizeof(kStr1), s->Length); return;
+        case 2: usb_send_ep0(kStr2, sizeof(kStr2), s->Length); return;
+        case 3: usb_send_ep0(kStr3, sizeof(kStr3), s->Length); return;
+        case 0xEE: usb_send_ep0(kMsOsStr, sizeof(kMsOsStr), s->Length); return;
+        default: usb_stall_ep0(); return;
+        }
+      default:
+        usb_stall_ep0();
+        return;
+      }
+    case 9: /* SET_CONFIGURATION */
+      usb_send_ep0(0, 0, 0);
+      return;
+    default:
+      usb_stall_ep0();
+      return;
+    }
+  }
+
+  /* MS OS WinUSB descriptor */
+  if (s->Request == 0x20U && (s->Type & 0x80U) && s->Index == 4U) {
+    usb_send_ep0(kMsCompat, sizeof(kMsCompat), s->Length);
+    return;
+  }
+
+  /* Vendor OUT with data phase */
+  if ((s->Type & 0x80U) == 0U && s->Length > 0U && s->Length <= 512U &&
+      (s->Request == REQ_SET_ADDR || s->Request == REQ_MEM_WRITE)) {
+    g_rx_setup = *s;
+    g_rx_pending = 1;
+    usb_prime(RX0, td_out, s->Length, DMA_BUF_BASE);
+    return;
+  }
+
+  switch (s->Request) {
+  case REQ_PING: {
+    static const char tag[8] = {'C','P','U','1','M','O','N',0};
+    usb_send_ep0(tag, 8, s->Length);
+    return;
+  }
+  case REQ_MEM_READ: {
+    uint32_t n = s->Length;
+    if (n > 512U) n = 512U;
+    if ((g_cur_addr & 3U) == 0U && (n & 3U) == 0U) {
+      volatile uint32_t *d = (volatile uint32_t *)DMA_BUF_BASE;
+      volatile const uint32_t *src = (volatile const uint32_t *)(uintptr_t)g_cur_addr;
+      for (uint32_t i = 0; i < (n >> 2); i++) d[i] = src[i];
+    } else {
+      volatile uint8_t *d = (volatile uint8_t *)DMA_BUF_BASE;
+      volatile const uint8_t *src = (volatile const uint8_t *)(uintptr_t)g_cur_addr;
+      for (uint32_t i = 0; i < n; i++) d[i] = src[i];
+    }
+    usb_send_ep0(0, n, s->Length); /* already in DMA_BUF_BASE if we skip copy */
+    return;
+  }
+  case REQ_CPU1_STATUS:
+    copy_mem(buf, mbox, sizeof(CPU1_MAILBOX));
+    copy_mem(buf + sizeof(CPU1_MAILBOX), (const void *)CPU1_CRASH_BASE, 56U);
+    usb_send_ep0((const void *)0, sizeof(CPU1_MAILBOX) + 56U, s->Length);
+    return;
+  case REQ_CPU1_WDT:
+    if (s->Value == 0U) {
+      mmio_write(WDT0_EN, 0U);
+    } else if (s->Value == 1U) {
+      mmio_write(WDT0_RST, 1U);
+    }
+    dsb_sy();
+    usb_send_ep0(0, 0, 0);
+    return;
+  default:
+    usb_stall_ep0();
+    return;
+  }
+}
+
+static void usb_poll(volatile CPU1_MAILBOX *mbox) {
+  uint32_t sts = mmio_read(USB_BASE + USBSTS);
+  uint32_t setup_stat;
+  uint32_t comp;
+  volatile USB_QH *qh = (volatile USB_QH *)DMA_QH_BASE;
+  volatile USB_TD *td_in = (volatile USB_TD *)DMA_TD_IN_BASE;
+  volatile USB_TD *td_out = (volatile USB_TD *)DMA_TD_OUT_BASE;
+
+  if (sts & (STS_RESET | STS_PORT_CHANGE | STS_USB | STS_ERROR)) {
+    mmio_write(USB_BASE + USBSTS, sts);
+    if (sts & STS_RESET) {
+      usb_reset_bus(mbox);
+    }
+  }
+
+  comp = mmio_read(USB_BASE + EPCOMPLETE);
+  if (comp != 0U) {
+    mmio_write(USB_BASE + EPCOMPLETE, comp);
+    if ((comp & RX0) && g_rx_pending) {
+      g_rx_pending = 0;
+      uint32_t len = g_rx_setup.Length;
+      if (g_rx_setup.Request == REQ_SET_ADDR && (len == 4U || len == 8U)) {
+        const volatile uint32_t *w = (const volatile uint32_t *)DMA_BUF_BASE;
+        g_cur_addr = w[0];
+      } else if (g_rx_setup.Request == REQ_MEM_WRITE) {
+        if ((g_cur_addr & 3U) == 0U && (len & 3U) == 0U) {
+          volatile uint32_t *dst = (volatile uint32_t *)(uintptr_t)g_cur_addr;
+          const volatile uint32_t *src = (const volatile uint32_t *)DMA_BUF_BASE;
+          for (uint32_t i = 0; i < (len >> 2); i++) dst[i] = src[i];
+        } else {
+          volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)g_cur_addr;
+          const volatile uint8_t *src = (const volatile uint8_t *)DMA_BUF_BASE;
+          for (uint32_t i = 0; i < len; i++) dst[i] = src[i];
+        }
+        dsb_sy();
+      }
+      usb_prime(TX0, td_in, 0, DMA_BUF_BASE);
+    }
+    if ((comp & TX0) && g_need_status_out) {
+      g_need_status_out = 0;
+      usb_prime(RX0, td_out, 0, DMA_BUF_BASE);
+    }
+  }
+
+  setup_stat = mmio_read(USB_BASE + SETUPSTAT);
+  if (setup_stat & 1U) {
+    USB_SETUP s;
+    do {
+      mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_TRIPWIRE);
+      copy_mem(&s, qh[0].Setup, 8U);
+    } while ((mmio_read(USB_BASE + USBCMD) & CMD_TRIPWIRE) == 0U);
+    mmio_write(USB_BASE + SETUPSTAT, 1U);
+    mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_TRIPWIRE);
+    handle_setup(mbox, &s);
+  }
+}
+
+void cpu1_main(volatile CPU1_MAILBOX *mbox) {
+  uint32_t v;
+  uint8_t usb_started = 0;
+
+  mbox->Magic = CPU1_MAILBOX_MAGIC;
+  mbox->Version = 2;
+  mbox->State = 1;
+
+  __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(v));
+  mbox->Mpidr = v;
+  __asm__ volatile("mrs %0, cpsr" : "=r"(v));
+  mbox->Cpsr = v;
+  __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
+  mbox->Sctlr = v;
+
+  for (;;) {
+    uint32_t lo, hi;
+    mbox->Heartbeat++;
+    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
+    mbox->CntpctLo = lo;
+    mbox->CntpctHi = hi;
+    mbox->WdtEn = mmio_read(WDT0_EN);
+    mbox->WdtSts = mmio_read(WDT0_STS);
+    dsb_sy();
+
+    if (!usb_started) {
+      if (mbox->UsbHandoff != 0U) {
+        usb_init(mbox);
+        usb_started = 1U;
+      } else {
+        for (volatile uint32_t d = 0x10000U; d > 0U; d--) {}
+      }
+    } else {
+      usb_poll(mbox);
+    }
+  }
+}

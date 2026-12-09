@@ -78,6 +78,7 @@ STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Cont
   J250fRamLogExitState(J250F_EXIT_USB_ENTERED);
   Status = J250fUsbGadgetStopAtExitBootServices();
   J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_USB_FAILED : J250F_EXIT_USB_STOPPED);
+  J250fCpu1MonSignalUsbHandoff();
   J250fHandoffTraceStop();
 }
 

@@ -26,6 +26,8 @@ REQ_EFI_EXEC = 0x88
 REQ_SYS_INFO = 0x89
 REQ_REBOOT = 0x8A
 REQ_JOB_STATUS = 0x8B
+REQ_CPU1_STATUS = 0x90
+REQ_CPU1_WDT = 0x91
 
 JOB_STATES = {0: "IDLE", 1: "QUEUED", 2: "RUNNING", 3: "DONE"}
 JOB_TYPES = {0: "NONE", 1: "CMD", 2: "EFI"}
@@ -172,6 +174,19 @@ def main() -> None:
     re_p = sub.add_parser("run-efi")
     re_p.add_argument("efi", type=pathlib.Path)
 
+    sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
+
+    cp = sub.add_parser("cpu1-peek", help="read 32-bit word via CPU1 monitor")
+    cp.add_argument("addr", type=lambda x: int(x, 0))
+
+    cd = sub.add_parser("cpu1-dump", help="dump physical memory via CPU1 monitor")
+    cd.add_argument("addr", type=lambda x: int(x, 0))
+    cd.add_argument("size", type=lambda x: int(x, 0))
+    cd.add_argument("out", type=pathlib.Path)
+
+    cw = sub.add_parser("cpu1-wdt", help="control MSM8917 watchdog via CPU1 monitor")
+    cw.add_argument("op", choices=("off", "kick"))
+
     a = p.parse_args()
     dev = open_device(a.vid, a.pid)
 
@@ -227,6 +242,35 @@ def main() -> None:
     elif a.action == "reboot":
         ctrl_out(dev, REQ_REBOOT)
         print("Reboot requested.")
+    elif a.action == "cpu1-status":
+        pkt = ctrl_in(dev, REQ_CPU1_STATUS, 116)
+        mb = struct.unpack("<15I", pkt[:60])
+        cr = struct.unpack("<14I", pkt[60:116])
+        print(
+            f"magic=0x{mb[0]:08x} ver={mb[1]} state={mb[2]} mpidr=0x{mb[3]:08x} "
+            f"cpsr=0x{mb[4]:08x} sctlr=0x{mb[5]:08x} hb={mb[6]} "
+            f"cntpct=0x{(mb[8] << 32) | mb[7]:016x}"
+        )
+        print(
+            f"usb_handoff={mb[9]} usb_state={mb[10]} usb_resets={mb[11]} "
+            f"usb_setups={mb[12]} wdt_en=0x{mb[13]:08x} wdt_sts=0x{mb[14]:08x}"
+        )
+        if cr[0] == 0x43525348:
+            print(
+                f"CRASH code=0x{cr[1]:08x} args={cr[2]:08x},{cr[3]:08x},{cr[4]:08x},{cr[5]:08x} "
+                f"pc={cr[6]:08x} lr={cr[7]:08x} sp={cr[8]:08x} cpsr={cr[9]:08x} "
+                f"dfsr={cr[10]:08x} dfar={cr[11]:08x} ifsr={cr[12]:08x} ifar={cr[13]:08x}"
+            )
+    elif a.action == "cpu1-peek":
+        val = struct.unpack("<I", mem_read(dev, a.addr, 4))[0]
+        print(f"0x{a.addr:08x}: 0x{val:08x}")
+    elif a.action == "cpu1-dump":
+        data = mem_read(dev, a.addr, a.size)
+        a.out.write_bytes(data)
+        print(f"Wrote {len(data)} bytes from 0x{a.addr:08x} to {a.out}")
+    elif a.action == "cpu1-wdt":
+        ctrl_out(dev, REQ_CPU1_WDT, value=0 if a.op == "off" else 1)
+        print(f"WDT {a.op} sent.")
     elif a.action == "shell":
         while True:
             try:
