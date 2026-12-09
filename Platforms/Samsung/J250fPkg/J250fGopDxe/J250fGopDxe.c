@@ -88,8 +88,7 @@ typedef struct {
   UINT32 Crc;
 } J250F_FRAME_MARKER;
 
-#define J250F_FRAME_MARKER_MAGIC SIGNATURE_32('W', 'F', 'B', '1')
-#define J250F_FRAME_MARKER_ADDRESS (J250F_SHADOW_BASE + J250F_SHADOW_SIZE - sizeof(J250F_FRAME_MARKER))
+STATIC_ASSERT(sizeof(J250F_FRAME_MARKER) == 8U, "Windows frame marker layout");
 STATIC_ASSERT(J250F_SHADOW_WIDTH * J250F_SHADOW_HEIGHT * 4U + sizeof(J250F_FRAME_MARKER) <=
               J250F_SHADOW_SIZE, "Windows frame must fit the reserved range");
 
@@ -453,7 +452,8 @@ STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
 
   ShadowSyncCallback(Event, Context);
   mShadowActive = FALSE;
-  if (mWindowsDisplayStarted && (UINTN)mShadowBgrx == J250F_SHADOW_BASE) {
+  if (mWindowsDisplayStarted && (UINTN)mShadowBgrx == J250F_SHADOW_BASE &&
+      (UINTN)mPixels == J250F_PANEL_BASE) {
     Marker->Crc = CalculateCrc32(mShadowBgrx, mMode.FrameBufferSize);
     MemoryFence();
     Marker->Magic = J250F_FRAME_MARKER_MAGIC;
@@ -495,7 +495,7 @@ STATIC VOID CapturePreviousFrame(IN CONST UINT8 *Pixels, IN UINTN Bytes) {
   UINTN PackedBytes = J250F_FRAME_ROW_BYTES * J250F_SHADOW_HEIGHT;
 
   Marker->Magic = 0;
-  MemoryFence();
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
   if (Magic != J250F_FRAME_MARKER_MAGIC) {
     DEBUG((DEBUG_WARN, "[WINDOWS FRAME] previous handoff marker unavailable\n"));
     return;
@@ -637,6 +637,12 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       : PixelRedGreenBlueReserved8BitPerColor;
     mMode.FrameBufferBase = Address;
     mMode.FrameBufferSize = mFramebufferBytes;
+  }
+
+  if ((UINTN)mShadowBgrx != J250F_SHADOW_BASE || (UINTN)mPixels != J250F_PANEL_BASE) {
+    volatile J250F_FRAME_MARKER *Marker = (VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS;
+    Marker->Magic = 0;
+    WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
   }
 
   mMode.MaxMode = 1;

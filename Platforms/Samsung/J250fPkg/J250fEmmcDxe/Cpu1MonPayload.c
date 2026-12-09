@@ -5,6 +5,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <stdint.h>
+#include <Protocol/J250fFrameBuffer.h>
 
 #define CPU1_MAILBOX_MAGIC 0x43505531U /* "CPU1" */
 #define CPU1_CRASH_BASE    0xD8001100U
@@ -155,6 +156,20 @@ static inline void mmio_write(uint32_t addr, uint32_t val) {
 
 static inline void dsb_sy(void) {
   __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void display_scanline(uint32_t row) {
+  volatile const uint32_t *source = (const void *)(uintptr_t)
+    (J250F_SHADOW_BASE + row * J250F_SHADOW_WIDTH * 4U);
+  volatile uint8_t *panel = (void *)(uintptr_t)
+    (J250F_PANEL_BASE + row * J250F_SHADOW_WIDTH * 3U);
+  for (uint32_t x = 0; x < J250F_SHADOW_WIDTH; ++x) {
+    uint32_t pixel = source[x];
+    panel[0] = (uint8_t)(pixel >> 16);
+    panel[1] = (uint8_t)(pixel >> 8);
+    panel[2] = (uint8_t)pixel;
+    panel += 3;
+  }
 }
 
 static void log_event(uint32_t tag, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
@@ -480,6 +495,9 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_kcpus = 0xFFFFFFFFU;
   uint32_t last_kticks = 0xFFFFFFFFU;
   uint32_t last_kproc = 0xFFFFFFFFU;
+  uint32_t row_ticks;
+  uint32_t last_row_tick = 0;
+  uint32_t display_row = 0;
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 3;
@@ -491,6 +509,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mbox->Cpsr = v;
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
   mbox->Sctlr = v;
+  __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(v));
+  row_ticks = v / (5U * J250F_SHADOW_HEIGHT);
 
   log_event(0x54494E49U /* "INIT" */, mbox->Mpidr, mbox->Cpsr, mbox->Sctlr, mmio_read(WDT0_EN));
 
@@ -535,6 +555,15 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       }
     } else {
       usb_poll(mbox);
+      /* Spread a frame across USB polls. The GOP marker is published at
+         ExitBootServices only for the Windows shadow-to-panel path. */
+      if (kbase != 0U && lo - last_row_tick >= row_ticks &&
+          mmio_read(J250F_FRAME_MARKER_ADDRESS) == J250F_FRAME_MARKER_MAGIC) {
+        display_scanline(display_row);
+        last_row_tick = lo;
+        if (++display_row == J250F_SHADOW_HEIGHT)
+          display_row = 0;
+      }
     }
   }
 }

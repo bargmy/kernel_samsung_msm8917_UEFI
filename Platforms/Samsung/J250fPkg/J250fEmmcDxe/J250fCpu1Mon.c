@@ -13,6 +13,9 @@
 #include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
 
+STATIC_ASSERT(sizeof(mCpu1Payload) <= J250F_CPU1_MAILBOX_BASE - J250F_CPU1_CODE_BASE,
+              "CPU1 payload overlaps the mailbox");
+
 #define PSCI_VERSION_SMC32       0x84000000U
 #define PSCI_CPU_ON_SMC32        0x84000003U
 #define PSCI_AFFINITY_INFO_SMC32 0x84000004U
