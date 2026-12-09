@@ -496,8 +496,14 @@ STATIC VOID CapturePreviousFrame(IN CONST UINT8 *Pixels, IN UINTN Bytes) {
 
   Marker->Magic = 0;
   MemoryFence();
-  if (Magic != J250F_FRAME_MARKER_MAGIC || Crc == CalculateCrc32((VOID *)Pixels, Bytes))
+  if (Magic != J250F_FRAME_MARKER_MAGIC) {
+    DEBUG((DEBUG_WARN, "[WINDOWS FRAME] previous handoff marker unavailable\n"));
     return;
+  }
+  if (Crc == CalculateCrc32((VOID *)Pixels, Bytes)) {
+    DEBUG((DEBUG_WARN, "[WINDOWS FRAME] pixels unchanged after firmware handoff\n"));
+    return;
+  }
 
   if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, PackedBytes, (VOID **)&mPreviousFrame)))
     return;

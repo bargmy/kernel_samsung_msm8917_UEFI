@@ -99,10 +99,16 @@ typedef struct {
 } J250F_GTDT;
 #pragma pack()
 
-/* Minimal valid DSDT AML: DefinitionBlock(..., "DSDT", 2, ...) { Scope(\_SB_) {} } */
+/* AML for Device(CPUn) { Name(_HID, "ACPI0007") Name(_UID, n) }.
+   The byte-length package includes its length byte, name and both objects. */
+#define J250F_CPU_DEVICE(Digit, Uid) \
+  0x5B, 0x82, 0x1B, 'C', 'P', 'U', Digit, \
+  0x08, '_', 'H', 'I', 'D', 0x0D, 'A', 'C', 'P', 'I', '0', '0', '0', '7', 0x00, \
+  0x08, '_', 'U', 'I', 'D', 0x0A, Uid
+
 STATIC CONST UINT8 mMinimalDsdt[] = {
   'D','S','D','T',
-  0x2B, 0x00, 0x00, 0x00, /* Length = 43 */
+  0xA0, 0x00, 0x00, 0x00, /* Length = 160 */
   0x02,                   /* Revision = 2 */
   0x00,                   /* Checksum */
   'S','A','M','S','N','G',
@@ -110,8 +116,13 @@ STATIC CONST UINT8 mMinimalDsdt[] = {
   0x01, 0x00, 0x00, 0x00,
   'J','2','5','0',
   0x01, 0x00, 0x00, 0x00,
-  0x10, 0x06, '\\', '_', 'S', 'B', '_'
+  0x10, 0x4B, 0x07, '\\', '_', 'S', 'B', '_', /* Scope(\_SB), package length 123 */
+  J250F_CPU_DEVICE('0', 0),
+  J250F_CPU_DEVICE('1', 1),
+  J250F_CPU_DEVICE('2', 2),
+  J250F_CPU_DEVICE('3', 3)
 };
+STATIC_ASSERT(sizeof(mMinimalDsdt) == 160, "DSDT header length must match AML size");
 
 STATIC J250F_FADT mFadt;
 STATIC J250F_MADT mMadt;
@@ -149,7 +160,7 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
   mFadt.PreferredPmProfile = 8; /* Tablet/Slate */
-  mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | (1U << 20) | (1U << 21);
+  mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | EFI_ACPI_5_1_HW_REDUCED_ACPI;
   mFadt.ArmBootArch = EFI_ACPI_5_1_ARM_PSCI_COMPLIANT; /* SMC conduit */
   mFadt.MinorVersion = 1;
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
