@@ -77,8 +77,8 @@ typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER            Header;
   UINT32                                 LocalApicAddress;
   UINT32                                 Flags;
-  EFI_ACPI_5_1_GIC_STRUCTURE             Gicc[1];
-  EFI_ACPI_5_1_GIC_DISTRIBUTOR_STRUCTURE Gicd;
+  EFI_ACPI_5_0_GIC_STRUCTURE             Gicc[1];
+  EFI_ACPI_5_0_GIC_DISTRIBUTOR_STRUCTURE Gicd;
 } J250F_MADT;
 
 typedef struct {
@@ -162,22 +162,19 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   DEBUG((DEBUG_WARN, "[ACPI] FADT install: %r\n", Status));
 
   InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt),
-             EFI_ACPI_5_1_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
+             EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
   /* Expose only the boot core while isolating Windows secondary CPU startup. */
   for (I = 0; I < ARRAY_SIZE(mMadt.Gicc); I++) {
     mMadt.Gicc[I].Type = 0x0B;
     mMadt.Gicc[I].Length = sizeof(mMadt.Gicc[I]);
-    mMadt.Gicc[I].CPUInterfaceNumber = I;
+    mMadt.Gicc[I].GicId = I;
     mMadt.Gicc[I].AcpiProcessorUid = I;
     mMadt.Gicc[I].Flags = 1;
     mMadt.Gicc[I].PhysicalBaseAddress = 0x0B002000ULL;
-    /* The Samsung J250F device tree describes these CPUs in cluster 1. */
-    mMadt.Gicc[I].MPIDR = 0x100ULL + I;
   }
   mMadt.Gicd.Type = 0x0C;
   mMadt.Gicd.Length = sizeof(mMadt.Gicd);
   mMadt.Gicd.PhysicalBaseAddress = 0x0B000000ULL;
-  mMadt.Gicd.GicVersion = EFI_ACPI_5_1_GIC_V2;
   Status = Acpi->InstallAcpiTable(Acpi, &mMadt, sizeof(mMadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
 
