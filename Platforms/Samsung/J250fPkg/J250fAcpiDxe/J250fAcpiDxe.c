@@ -21,10 +21,13 @@
 #endif
 
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiLib.h>
 #include "J250fUsbHostAml.h"
+
+#define J250F_CPU1_USB_HANDOFF 0xD8001024U
 
 #define J250F_TLMM_BASE      0x01000000U
 #define J250F_GPIO_CFG(p)    (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U)
@@ -464,9 +467,19 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 #endif
 
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
-  J250fEnableUsbHostHardware();
-  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
-  DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install: %r\n", Status));
+  {
+    UINT8 DevT1 = 0;
+    GpioI2cReadReg (16, 17, 0x25, 0x0A, &DevT1);
+    if ((DevT1 & 0x80U) != 0U) {
+      J250fEnableUsbHostHardware();
+      Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
+      DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install (DEVT1=0x%02x): %r\n", DevT1, Status));
+    } else {
+      *(volatile UINT32 *)(UINTN)J250F_CPU1_USB_HANDOFF = 1U;
+      WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_CPU1_USB_HANDOFF, sizeof(UINT32));
+      DEBUG((DEBUG_WARN, "[ACPI] PyUSB handoff enabled (DEVT1=0x%02x)\n", DevT1));
+    }
+  }
 #endif
 
   return EFI_SUCCESS;
