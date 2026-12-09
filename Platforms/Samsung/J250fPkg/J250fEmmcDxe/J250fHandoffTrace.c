@@ -154,7 +154,7 @@ STATIC UINT32 FindWindowsKernel(VOID) {
         Entry->NumberOfPages > (SIZE_4GB - Entry->PhysicalStart) / EFI_PAGE_SIZE)
       continue;
     End = Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE;
-    for (Base = Entry->PhysicalStart; Base + J250F_WIN81_BUGCHECK_SPAN <= End; Base += EFI_PAGE_SIZE) {
+    for (Base = Entry->PhysicalStart; Base + J250F_WIN81_KERNEL_SPAN <= End; Base += EFI_PAGE_SIZE) {
       if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((CONST VOID *)(UINTN)Base)) {
         CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
 
@@ -188,6 +188,12 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     }
     if (KernelBase != 0) {
       HANDOFF_MESSAGE("[WINDOWS BUGCHECK] kernel found at %08x\r\n", KernelBase);
+      HANDOFF_MESSAGE("[WINDOWS KERNEL] before handoff loader=%08x cpus=%u ticks=%08x range=%08x process=%08x\r\n",
+        J250F_WIN81_KERNEL_WORD(KernelBase, J250F_WIN81_KE_LOADER_BLOCK_RVA),
+        (UINT32)*(CONST volatile UINT8 *)(UINTN)(KernelBase + J250F_WIN81_KE_NUMBER_PROCESSORS_RVA),
+        J250F_WIN81_KERNEL_WORD(KernelBase, J250F_WIN81_KE_TICK_COUNT_RVA),
+        J250F_WIN81_KERNEL_WORD(KernelBase, J250F_WIN81_MM_SYSTEM_RANGE_RVA),
+        J250F_WIN81_KERNEL_WORD(KernelBase, J250F_WIN81_PS_INITIAL_PROCESS_RVA));
     } else {
       HANDOFF_MESSAGE("[WINDOWS BUGCHECK] matching mapped kernel was not found\r\n");
     }

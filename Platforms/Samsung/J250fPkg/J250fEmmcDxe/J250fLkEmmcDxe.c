@@ -326,6 +326,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
           Len = AsciiSPrint(Text, sizeof(Text),
             "[WINDOWS BUGCHECK] previous boot code=0x%08x parameters=%08x,%08x,%08x,%08x\r\n",
             BugCheck[0], BugCheck[1], BugCheck[2], BugCheck[3], BugCheck[4]);
+          SerialPortWrite((UINT8 *)Text, Len);
+          Len = AsciiSPrint(Text, sizeof(Text),
+            "[WINDOWS KERNEL] after reboot loader=%08x cpus=%u ticks=%08x range=%08x process=%08x\r\n",
+            J250F_WIN81_KERNEL_WORD(Base, J250F_WIN81_KE_LOADER_BLOCK_RVA),
+            (UINT32)*(CONST volatile UINT8 *)(UINTN)(Base + J250F_WIN81_KE_NUMBER_PROCESSORS_RVA),
+            J250F_WIN81_KERNEL_WORD(Base, J250F_WIN81_KE_TICK_COUNT_RVA),
+            J250F_WIN81_KERNEL_WORD(Base, J250F_WIN81_MM_SYSTEM_RANGE_RVA),
+            J250F_WIN81_KERNEL_WORD(Base, J250F_WIN81_PS_INITIAL_PROCESS_RVA));
         } else {
           Len = AsciiSPrint(Text, sizeof(Text),
             "[WINDOWS BUGCHECK] kernel at %08x did not survive reboot\r\n", Base);
