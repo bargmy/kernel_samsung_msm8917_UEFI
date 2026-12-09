@@ -175,6 +175,7 @@ def main() -> None:
     re_p.add_argument("efi", type=pathlib.Path)
 
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
+    sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
 
     cp = sub.add_parser("cpu1-peek", help="read 32-bit word via CPU1 monitor")
     cp.add_argument("addr", type=lambda x: int(x, 0))
@@ -272,6 +273,19 @@ def main() -> None:
     elif a.action == "cpu1-wdt":
         ctrl_out(dev, REQ_CPU1_WDT, value=0 if a.op == "off" else 1)
         print(f"WDT {a.op} sent.")
+    elif a.action == "cpu1-log":
+        magic, count, dropped, _ = struct.unpack("<4I", mem_read(dev, 0xD8002000, 16))
+        if magic != 0x43314C47:
+            print(f"(no CPU1LOG magic=0x{magic:08x})")
+        else:
+            count = min(count, 120)
+            print(f"[CPU1LOG] count={count} dropped={dropped}")
+            if count > 0:
+                raw = mem_read(dev, 0xD8002010, count * 24)
+                for i in range(count):
+                    t, tag, a0, a1, a2, a3 = struct.unpack("<6I", raw[i * 24:(i + 1) * 24])
+                    tag_s = tag.to_bytes(4, "little").decode("ascii", errors="replace")
+                    print(f"[CPU1LOG] #{i} t=0x{t:08x} {tag_s} a0={a0:08x} a1={a1:08x} a2={a2:08x} a3={a3:08x}")
     elif a.action == "shell":
         while True:
             try:

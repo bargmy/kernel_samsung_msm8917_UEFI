@@ -47,23 +47,11 @@ extern VOID EFIAPI J250fPyUsbProcessJob(VOID);
 extern EFI_STATUS EFIAPI J250fPyUsbIn(UINT16, UINT16, UINT16, VOID*, UINTN*);
 extern EFI_STATUS EFIAPI J250fPyUsbOut(UINT16, UINT16, UINT16, CONST VOID*, UINTN);
 
-STATIC EFI_EVENT mUsbTimerEvent = NULL;
 STATIC EFI_EVENT mUsbEbsEvent = NULL;
-STATIC BOOLEAN mUsbPollBusy = FALSE;
-STATIC EFI_GUID mPyUsbPollProtocolGuid = {
-  0x4a3b2c1d, 0x9e8f, 0x4765, {0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89}
-};
 
 STATIC VOID EFIAPI PyUsbPollDirect(VOID) {
   /* CPU1MON owns 0x078DB000 from DXE entry; CPU0 must not touch USB. */
   return;
-}
-
-STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  (VOID)Event;
-  (VOID)Context;
-  J250fPyUsbRecordTimer();
-  PyUsbPollDirect();
 }
 
 STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
