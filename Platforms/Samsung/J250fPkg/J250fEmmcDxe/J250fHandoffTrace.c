@@ -47,6 +47,7 @@ typedef VOID (EFIAPI *PYUSB_POLL_FN)(VOID);
 STATIC PYUSB_POLL_FN mPyUsbPoll = NULL;
 extern VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID);
 extern VOID EFIAPI J250fIsoResetReadTrace(VOID);
+extern BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress);
 
 STATIC VOID PollUsbSafe(VOID) {
   if (mPyUsbPoll == NULL) {
@@ -97,6 +98,7 @@ STATIC EFI_STATUS EFIAPI TraceLoad(BOOLEAN Policy, EFI_HANDLE Parent,
 STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 **ExitData) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
+  BOOLEAN PreviousPanelSuppression = FALSE;
   if (Trace) {
     EFI_LOADED_IMAGE_PROTOCOL *Info = NULL;
     EFI_STATUS InfoStatus;
@@ -107,10 +109,12 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
                     Image, InfoStatus, Info ? Info->ImageBase : NULL,
                     Info ? Info->ImageSize : 0ULL);
     mLogging = FALSE;
+    PreviousPanelSuppression = J250fLogSuppressPanel(TRUE);
   }
   Status = mStart(Image, ExitBytes, ExitData);
   /* A successful ExitBootServices invalidates boot-service logging. */
   if (Trace && mInstalled) {
+    (VOID)J250fLogSuppressPanel(PreviousPanelSuppression);
     mLogging = TRUE;
     HANDOFF_MESSAGE("[WP81 HANDOFF] StartImage RETURN %r\r\n", Status);
     mLogging = FALSE;

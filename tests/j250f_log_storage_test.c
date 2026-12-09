@@ -87,6 +87,21 @@ STATIC VOID Fixture(VOID) {
   mLogMapped=FALSE; Writes=0;
 }
 STATIC EFI_STATUS Stage(VOID) { return LogStage(&mBacking.Ext4,&Folder); }
+STATIC VOID TestNumberedLogs(VOID) {
+  UINT8 *Entry = Disk + 20 * 4096;
+  Put16(Entry + 4, 16);
+  Entry += 16;
+  Put32(Entry, 12);
+  Put16(Entry + 4, 4096 - 16);
+  Entry[6] = 12;
+  Entry[7] = 1;
+  memcpy(Entry + 8, "uefi-001.log", 12);
+  CHECK(Stage() == EFI_SUCCESS && mLogNext == 0);
+  UINT8 *Record = Disk + 100 * 4096;
+  Record[32] = 'X';
+  j250f_log_seal(Record, 0, 1);
+  CHECK(Stage() == EFI_VOLUME_FULL && !mLogMapped);
+}
 STATIC VOID TestExtentReads(VOID) {
   EXT4_NODE File;
   EXT4_VOLUME *Volume = &mBacking.Ext4;
@@ -109,6 +124,8 @@ STATIC VOID TestExtentReads(VOID) {
 }
 int main(void) {
   UINT8 Record[512];
+  Fixture();
+  TestNumberedLogs();
   Fixture();
   TestExtentReads();
   CHECK(J250fLogWriteRecord(0,Record)==EFI_ACCESS_DENIED);

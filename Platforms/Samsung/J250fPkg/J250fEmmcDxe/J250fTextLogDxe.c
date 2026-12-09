@@ -24,6 +24,19 @@ STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *mOutputs[LOG_CONSOLES];
 STATIC EFI_TEXT_STRING mOriginal[LOG_CONSOLES];
 STATIC UINTN mOutputCount;
 
+BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress) {
+  EFI_GUID Guid = J250F_TEXT_LOG_GUID;
+  VOID *Hob = GetFirstGuidHob(&Guid);
+  J250F_TEXT_LOG *Log;
+  BOOLEAN Previous;
+  if (Hob == NULL || GET_GUID_HOB_DATA_SIZE(Hob) != sizeof(*Log)) return FALSE;
+  Log = GET_GUID_HOB_DATA(Hob);
+  if (Log->Magic != J250F_TEXT_LOG_MAGIC) return FALSE;
+  Previous = Log->SuppressPanel;
+  Log->SuppressPanel = Suppress;
+  return Previous;
+}
+
 STATIC VOID QueueBytes(CONST UINT8 *Bytes, UINTN Length) {
   BOOLEAN Enabled = ArmGetInterruptState();
   if (Enabled) ArmDisableInterrupts();

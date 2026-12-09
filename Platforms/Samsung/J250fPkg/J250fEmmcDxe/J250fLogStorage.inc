@@ -108,10 +108,10 @@ STATIC EFI_STATUS LogCheckInode(EXT4_VOLUME *V, UINT32 Number) {
   return EFI_SUCCESS;
 }
 
-STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
+STATIC EFI_STATUS LogStageFile(EXT4_VOLUME *V, UINT32 Inode, BOOLEAN FreshOnly) {
   EFI_STATUS Status;
   EXT4_NODE File;
-  UINT32 Inode, Logical = 0, I, J, Sector = 0;
+  UINT32 Logical = 0, I, J, Sector = 0;
   UINT8 Data[512], Header[32];
   BOOLEAN ReadySeen = FALSE;
   mLogMapped = FALSE;
@@ -124,8 +124,6 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
       (Le32(V->Super + 92) & ~0x3cU) || Le32(V->Super + 232) ||
       V->InodesPerGroup > V->BlockSize * 8 || V->BlocksPerGroup > V->BlockSize * 8)
     return EFI_UNSUPPORTED;
-  Status = Ext4Lookup(V, Folder, L"uefi.log", &Inode);
-  if (EFI_ERROR(Status)) return Status;
   Status = Ext4LoadInode(V, Inode, &File);
   if (EFI_ERROR(Status)) return Status;
   if ((File.Mode & 0xf000) != 0x8000 || File.Size != LOG_BYTES ||
@@ -164,6 +162,7 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
           for (Prior = 32; Prior < 512; ++Prior)
             if (Data[Prior] != ' ') return EFI_VOLUME_CORRUPTED;
         } else {
+          if (FreshOnly) return EFI_ALREADY_STARTED;
           if (ReadySeen || !LogValidUsed(Data, Sector))
             return EFI_VOLUME_CORRUPTED;
         }
@@ -174,6 +173,31 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
   CopyMem(mLogSuper, V->Super, sizeof(mLogSuper));
   mLogMapped = TRUE;
   return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
+  CHAR16 Name[] = L"uefi-000.log";
+  EFI_STATUS Status, SlotStatus = EFI_NOT_FOUND;
+  UINT32 Slot, Inode;
+  mLogMapped = FALSE;
+  mLogNext = LOG_SECTORS;
+  for (Slot = 1; Slot <= 32; ++Slot) {
+    Name[6] = (CHAR16)(L'0' + Slot / 10);
+    Name[7] = (CHAR16)(L'0' + Slot % 10);
+    Status = Ext4Lookup(V, Folder, Name, &Inode);
+    if (Status == EFI_NOT_FOUND) continue;
+    if (EFI_ERROR(Status)) return Status;
+    SlotStatus = LogStageFile(V, Inode, TRUE);
+    if (!EFI_ERROR(SlotStatus)) {
+      DEBUG((DEBUG_WARN, "UEFI LOG /wp81/%s prepared\n", Name));
+      return EFI_SUCCESS;
+    }
+  }
+  if (SlotStatus != EFI_NOT_FOUND) {
+    return SlotStatus == EFI_ALREADY_STARTED ? EFI_VOLUME_FULL : SlotStatus;
+  }
+  Status = Ext4Lookup(V, Folder, L"uefi.log", &Inode);
+  return EFI_ERROR(Status) ? Status : LogStageFile(V, Inode, FALSE);
 }
 
 /* Sole physical write callsite: index -> previously verified allowlist.

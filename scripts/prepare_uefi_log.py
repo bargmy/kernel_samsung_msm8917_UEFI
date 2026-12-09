@@ -10,6 +10,7 @@ from pathlib import Path
 SECTOR_SIZE = 512
 SECTOR_COUNT = 2048
 TEMPLATE_SIZE = SECTOR_SIZE * SECTOR_COUNT
+MAX_BOOT_LOGS = 32
 HEADER_SIZE = 32
 PAYLOAD_SIZE = SECTOR_SIZE - HEADER_SIZE
 HEADER_PREFIX = b"J250FLOG2 "
@@ -129,6 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     create_parser = subparsers.add_parser("create", help="create a local 1 MiB template")
     create_parser.add_argument("template", type=Path)
+    series_parser = subparsers.add_parser("create-series", help="create numbered boot log templates")
+    series_parser.add_argument("directory", type=Path)
+    series_parser.add_argument("--count", type=int, default=8, choices=range(1, MAX_BOOT_LOGS + 1),
+                               metavar="1..32")
     extract_parser = subparsers.add_parser("extract", help="validate and extract USED records")
     extract_parser.add_argument("template", type=Path)
     extract_parser.add_argument("output", type=Path)
@@ -140,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "create":
             create_template(args.template)
             print(f"Created {args.template} ({TEMPLATE_SIZE} bytes)")
+        elif args.command == "create-series":
+            args.directory.mkdir(parents=True, exist_ok=True)
+            for index in range(1, args.count + 1):
+                create_template(args.directory / f"uefi-{index:03d}.log")
+            print(f"Created {args.count} numbered templates in {args.directory}")
         else:
             count = extract_used(args.template, args.output, salvage=args.salvage)
             print(f"Extracted {count} USED sector(s) to {args.output}")

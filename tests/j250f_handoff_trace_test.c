@@ -17,6 +17,12 @@ EFI_SYSTEM_TABLE *gST=&System;
 EFI_GUID gEfiLoadedImageProtocolGuid;
 EFI_GUID gEfiDevicePathProtocolGuid;
 VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {}
+STATIC BOOLEAN PanelSuppressed;
+BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress) {
+  BOOLEAN Previous = PanelSuppressed;
+  PanelSuppressed = Suppress;
+  return Previous;
+}
 BOOLEAN EFIAPI CompareGuid(CONST GUID *First, CONST GUID *Second) {
   return memcmp(First, Second, sizeof(*First)) == 0;
 }
@@ -82,6 +88,7 @@ STATIC EFI_STATUS EFIAPI OriginalLocatePath(EFI_GUID *Protocol, EFI_DEVICE_PATH_
 STATIC EFI_STATUS EFIAPI OriginalStart(EFI_HANDLE Image,UINTN *Bytes,CHAR16 **Data) {
   (VOID)Bytes;(VOID)Data; ++Starts;
   if(StartExits) return gBS->ExitBootServices(Image,42);
+  CHECK(PanelSuppressed==Ready);
   return StartResult;
 }
 STATIC VOID EFIAPI OriginalReset(EFI_RESET_TYPE Type,EFI_STATUS Status,UINTN Bytes,VOID *Data) {
@@ -89,6 +96,7 @@ STATIC VOID EFIAPI OriginalReset(EFI_RESET_TYPE Type,EFI_STATUS Status,UINTN Byt
   ++Resets;
 }
 STATIC VOID Fixture(VOID) {
+  PanelSuppressed = FALSE;
   memset(MockRam,0,sizeof(MockRam));
   J250fRamLogInit();
   memset(&Bs,0,sizeof(Bs)); memset(&Rt,0,sizeof(Rt)); memset(&Info,0,sizeof(Info));

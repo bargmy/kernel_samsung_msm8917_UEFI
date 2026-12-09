@@ -58,6 +58,13 @@ FBCON_POSITION m_MaxPosition;
 FBCON_COLOR    m_Color;
 BOOLEAN        m_Initialized = FALSE;
 
+STATIC BOOLEAN PanelEnabled(VOID)
+{
+  return m_Initialized &&
+         (mTextLog == NULL || mTextLog->Magic != J250F_TEXT_LOG_MAGIC ||
+          !mTextLog->SuppressPanel);
+}
+
 UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 // Reserve half screen for output
 UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
@@ -357,8 +364,10 @@ SerialPortWrite(IN UINT8 *Buffer, IN UINTN NumberOfBytes)
     ArmDisableInterrupts();
 
   CaptureText(Buffer, NumberOfBytes);
-  while (m_Initialized && Buffer < Final) {
-    FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
+  if (PanelEnabled()) {
+    while (Buffer < Final) {
+      FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
+    }
   }
 
   if (InterruptState)
@@ -382,8 +391,10 @@ SerialPortWriteCritical(IN UINT8 *Buffer, IN UINTN NumberOfBytes)
   m_Color.Foreground = FB_BGRA8888_YELLOW;
 
   CaptureText(Buffer, NumberOfBytes);
-  while (m_Initialized && Buffer < Final) {
-    FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
+  if (PanelEnabled()) {
+    while (Buffer < Final) {
+      FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
+    }
   }
 
   m_Color.Foreground = CurrentForeground;

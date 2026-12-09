@@ -80,7 +80,14 @@ userdata (this device also mounted it at `/sdcard`) before EFI starts. Merely
 running `sync` does not clear ext4's needs-recovery flag. No automatic unmount,
 reboot, flashing, or replacement of an existing log is performed by the utility.
 
-In EFI the path is `/wp81/uefi.log`, relative to userdata. It is **not** a file
+For one file per boot, run
+`python scripts/prepare_uefi_log.py create-series boot-logs --count 8` and copy
+the numbered templates into `/data/wp81/` in recovery. Firmware selects the
+first entirely unused numbered file and preserves previous captures. Add fresh
+numbered templates when the set fills. The legacy `uefi.log` is used when no
+numbered templates are present.
+
+In EFI the path is relative to userdata. It is **not** a file
 inside the FAT donor image. A missing, full, corrupt, dirty, unsupported or
 unprepared target is refused; inspect the `UEFI LOG` framebuffer diagnostics.
 

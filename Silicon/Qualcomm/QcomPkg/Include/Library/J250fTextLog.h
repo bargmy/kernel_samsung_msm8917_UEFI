@@ -17,6 +17,7 @@ typedef struct {
   volatile UINT32 Dropped;
   volatile UINT32 ProducerLock;
   volatile BOOLEAN Stopped;
+  BOOLEAN SuppressPanel;
   BOOLEAN SuppressSerial; /* suppress duplicate CAPTURE inside a console tee */
   UINTN SuppressCpu;
   /* Installed only by the resident DXE, cleared and Stopped at EBS.
