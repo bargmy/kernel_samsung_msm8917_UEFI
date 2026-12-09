@@ -296,6 +296,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
         (UINT32)((Record->Flags & J250F_BREADCRUMB_VIRTUAL_MAP) != 0),
         (UINT32)((Record->Flags & J250F_BREADCRUMB_RESET) != 0));
       SerialPortWrite((UINT8 *)Text, Len);
+      if (Record->VirtualMapStage >= J250fVirtualMapNotifyDrivers &&
+          Record->VirtualMapStage <= J250fVirtualMapReturning) {
+        Len = AsciiSPrint(Text, sizeof(Text),
+          "[RAMLOG] previous boot virtual-map stage=%u image=0x%08x ResetSystem pointer converted=%u\r\n",
+          Record->VirtualMapStage, Record->RuntimeImageBase,
+          (UINT32)((Record->Flags & J250F_BREADCRUMB_RESET_PTR_CONVERTED) != 0));
+        SerialPortWrite((UINT8 *)Text, Len);
+      }
       if ((Record->Flags & J250F_BREADCRUMB_RESET) != 0) {
         Len = AsciiSPrint(Text, sizeof(Text),
           "[RAMLOG] ResetSystem type=%u status=0x%Lx size=%Lu runtime=%u\r\n",
@@ -304,6 +312,8 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       }
     }
     Record->Flags = 0;
+    Record->VirtualMapStage = J250fVirtualMapNotStarted;
+    Record->RuntimeImageBase = 0;
     Record->Magic = J250F_BREADCRUMB_MAGIC;
     MemoryFence();
   }

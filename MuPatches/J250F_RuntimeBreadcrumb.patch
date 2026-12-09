@@ -1,6 +1,6 @@
 --- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
 +++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
-@@ -8,6 +8,27 @@
+@@ -8,6 +8,30 @@
  **/
 
  #include "ResetSystem.h"
@@ -22,13 +22,16 @@
 +  }
 +  if (EFI_ERROR (EfiConvertPointer (0, &mBreadcrumb))) {
 +    mBreadcrumb = NULL;
++  } else if (Record != NULL && Record->Magic == J250F_BREADCRUMB_MAGIC) {
++    Record->Flags |= J250F_BREADCRUMB_RESET_PTR_CONVERTED;
++    MemoryFence ();
 +  }
 +}
 +#endif
 
  GLOBAL_REMOVE_IF_UNREFERENCED CHAR16  *mResetTypeStr[] = {
    L"Cold", L"Warm", L"Shutdown", L"PlatformSpecific"
-@@ -185,6 +206,15 @@
+@@ -185,6 +209,15 @@
    // Hook the runtime service table
    //
    gRT->ResetSystem = RuntimeServiceResetSystem;
@@ -44,7 +47,7 @@
 
    //
    // Now install the Reset RT AP on a new handle
-@@ -233,6 +263,20 @@
+@@ -233,6 +266,20 @@
  {
    LIST_ENTRY          *Link;
    RESET_NOTIFY_ENTRY  *Entry;
@@ -81,3 +84,82 @@
  [Guids]
 +  gEfiEventVirtualAddressChangeGuid             ## CONSUMES
    gEfiCapsuleVendorGuid                         ## SOMETIMES_CONSUMES   ## Variable:L"CapsuleUpdateData"
+--- a/MdeModulePkg/Core/RuntimeDxe/Runtime.c
++++ b/MdeModulePkg/Core/RuntimeDxe/Runtime.c
+@@ -41,6 +41,26 @@
+ **/
+
+ #include "Runtime.h"
++
++#if defined (J250F_PLATFORM)
++#include <J250fRuntimeBreadcrumb.h>
++
++STATIC VOID
++J250fRecordVirtualMapStage (
++  IN UINT32 Stage,
++  IN UINT32 ImageBase
++  )
++{
++  // SetVirtualAddressMap executes with the physical addresses of runtime data.
++  volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
++  if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
++    Record->RuntimeImageBase = ImageBase;
++    MemoryFence ();
++    Record->VirtualMapStage = Stage;
++    MemoryFence ();
++  }
++}
++#endif
+
+ //
+ // Global Variables
+@@ -271,6 +291,9 @@
+   mVirtualMapDescriptorSize = DescriptorSize;
+   mVirtualMapMaxIndex       = MemoryMapSize / DescriptorSize;
+   mVirtualMap               = VirtualMap;
++#if defined (J250F_PLATFORM)
++  J250fRecordVirtualMapStage (J250fVirtualMapNotifyDrivers, 0);
++#endif
+
+   //
+   // ReporstStatusCodeLib will check and make sure this service can be called in runtime mode.
+@@ -313,6 +336,9 @@
+     // We don't want to relocate our selves, as we only run in physical mode.
+     //
+     if (mMyImageBase != RuntimeImage->ImageBase) {
++#if defined (J250F_PLATFORM)
++      J250fRecordVirtualMapStage (J250fVirtualMapRelocateImages, (UINT32)(UINTN)RuntimeImage->ImageBase);
++#endif
+       VirtImageBase = (EFI_PHYSICAL_ADDRESS)(UINTN)RuntimeImage->ImageBase;
+       Status        = RuntimeDriverConvertPointer (0, (VOID **)&VirtImageBase);
+       ASSERT_EFI_ERROR (Status);
+@@ -332,6 +358,9 @@
+   // Convert all the Runtime Services except ConvertPointer() and SetVirtualAddressMap()
+   // and recompute the CRC-32
+   //
++#if defined (J250F_PLATFORM)
++  J250fRecordVirtualMapStage (J250fVirtualMapConvertTables, 0);
++#endif
+   RuntimeDriverConvertInternalPointer ((VOID **)&gRT->GetTime);
+   RuntimeDriverConvertInternalPointer ((VOID **)&gRT->SetTime);
+   RuntimeDriverConvertInternalPointer ((VOID **)&gRT->GetWakeupTime);
+@@ -368,6 +397,9 @@
+   mVirtualMap         = NULL;
+   mVirtualMapMaxIndex = 0;
+
++#if defined (J250F_PLATFORM)
++  J250fRecordVirtualMapStage (J250fVirtualMapReturning, 0);
++#endif
+   return EFI_SUCCESS;
+ }
+
+--- a/MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
++++ b/MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
+@@ -37,6 +37,7 @@
+
+ [Packages]
+   MdePkg/MdePkg.dec
++  QcomPkg/QcomPkg.dec
+
+ [LibraryClasses]
+   PeCoffLib
