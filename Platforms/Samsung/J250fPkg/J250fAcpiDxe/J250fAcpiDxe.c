@@ -2,7 +2,7 @@
   Minimal MSM8917 (Snapdragon 425) ACPI tables for J250F.
   Hardware coordinates from msm8917.dtsi:
     GICD = 0x0B000000, GICC = 0x0B002000
-    ArchTimer = 19.2MHz, CntControlBase = 0x0B120000,
+    Architected per-CPU timer = 19.2MHz,
     PPIs Sec=2(18), NonSec=3(19), Virt=4(20), Hyp=1(17)
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -175,7 +175,11 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
 
   InitHeader(&mGtdt.Header, SIGNATURE_32('G','T','D','T'), sizeof(mGtdt), 2);
-  mGtdt.CntControlBasePhysicalAddress = 0x0B120000ULL;
+  /* The MSM8917 timer DT node at 0x0B120000 is a GT Block (CNTCTLBase).
+     Its frame at 0x0B121000 is CNTBaseN. The optional system counter
+     control and read blocks have different register layouts. Advertise
+     only the per-CPU architectural timers, which UEFI also uses. */
+  mGtdt.CntControlBasePhysicalAddress = MAX_UINT64;
   mGtdt.SecurePL1TimerGSIV = 18;
   mGtdt.SecurePL1TimerFlags = 0x02;
   mGtdt.NonSecurePL1TimerGSIV = 19;
@@ -184,7 +188,7 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   mGtdt.VirtualTimerFlags = 0x02;
   mGtdt.NonSecurePL2TimerGSIV = 17;
   mGtdt.NonSecurePL2TimerFlags = 0x02;
-  mGtdt.CntReadBasePhysicalAddress = 0x0B121000ULL;
+  mGtdt.CntReadBasePhysicalAddress = MAX_UINT64;
   Status = Acpi->InstallAcpiTable(Acpi, &mGtdt, sizeof(mGtdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] GTDT install: %r\n", Status));
 
