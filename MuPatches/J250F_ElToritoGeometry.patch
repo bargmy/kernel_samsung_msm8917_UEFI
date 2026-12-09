@@ -1,0 +1,37 @@
+--- a/MdeModulePkg/Universal/Disk/PartitionDxe/ElTorito.c
++++ b/MdeModulePkg/Universal/Disk/PartitionDxe/ElTorito.c
+@@ -51,6 +51,7 @@
+   CDROM_DEVICE_PATH            CdDev;
+   UINT32                       SubBlockSize;
+   UINT32                       SectorCount;
++  UINT32                       SectorCountBlockSize;
+   EFI_STATUS                   Found;
+   UINT32                       VolSpaceSize;
+   EFI_PARTITION_INFO_PROTOCOL  PartitionInfo;
+@@ -213,6 +214,15 @@
+           break;
+       }
+
++      SectorCountBlockSize = (SIZE_2KB / Media->BlockSize) * SubBlockSize;
++#if defined (J250F_PLATFORM)
++      // The recovery ISO's no-emulation entry counts 512-byte sectors.
++      // Keep optical Block I/O sizing separate from the catalog count.
++      if (Catalog->Boot.MediaType == ELTORITO_NO_EMULATION) {
++        SectorCountBlockSize = 512;
++      }
++#endif
++
+       //
+       // Create child device handle
+       //
+@@ -242,8 +252,8 @@
+       } else {
+         CdDev.PartitionSize = DivU64x32 (
+                                 MultU64x32 (
+-                                  SectorCount * (SIZE_2KB / Media->BlockSize),
+-                                  SubBlockSize
++                                  SectorCount,
++                                  SectorCountBlockSize
+                                   ) + Media->BlockSize - 1,
+                                 Media->BlockSize
+                                 );

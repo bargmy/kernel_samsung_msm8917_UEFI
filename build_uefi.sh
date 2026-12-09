@@ -106,6 +106,11 @@ fi
 
 # J250F DEBUG ADB loader policy; the code is inactive without its platform flag.
 if [ "${TARGET_DEVICE}" = "J250F" ]; then
+    if ! git -C Mu_Basecore apply --reverse --check ../MuPatches/J250F_ElToritoGeometry.patch 2>/dev/null; then
+        git -C Mu_Basecore apply ../MuPatches/J250F_ElToritoGeometry.patch ||
+            _error "Could not apply J250F El Torito geometry patch."
+    fi
+
     if git -C Common/Mu_Tiano_Plus apply --reverse --check ../../MuPatches/J250F_ADB_RAM_Execution.patch 2>/dev/null; then
         : # Already applied.
     elif git -C Common/Mu_Tiano_Plus apply --check ../../MuPatches/J250F_ADB_RAM_Execution.patch; then
