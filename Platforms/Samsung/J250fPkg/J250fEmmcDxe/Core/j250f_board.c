@@ -33,7 +33,8 @@ int j250f_gcc_sdcc1_clock(j250f_board *b,uint32_t hz) {
     uint32_t v;
     if (!valid(b))return -1;
     if (hz!=0 && hz!=144000u && hz!=J250F_IDENT_CLOCK_HZ &&
-        hz!=J250F_XO_CLOCK_HZ && hz!=20000000u && hz!=25000000u)
+        hz!=J250F_XO_CLOCK_HZ && hz!=20000000u && hz!=25000000u &&
+        hz!=50000000u)
         return -1;
     if (!hz) {
         v=rd(b,J250F_GCC_PHYS,GCC_APPS);
@@ -65,9 +66,12 @@ int j250f_gcc_sdcc1_clock(j250f_board *b,uint32_t hz) {
     } else if (hz==20000000u) {
         cfg=19u|(1u<<8); /* GPLL0 800MHz / 10 * 1/4 */
         n=~(4u-1u);d=~4u;
-    } else {
+    } else if (hz==25000000u) {
         cfg=31u|(1u<<8); /* GPLL0 800MHz / 16 * 1/2 */
         n=~(2u-1u);d=~2u;
+    } else {
+        cfg=31u|(1u<<8); /* GPLL0 800MHz / 16 = 50MHz */
+        m=0;n=0;d=0;
     }
     /* When changing rate, disable just the apps branch. Keep AHB alive. */
     v=rd(b,J250F_GCC_PHYS,GCC_APPS);

@@ -168,7 +168,7 @@ int j250f_set_frequency(j250f_emmc *h,uint32_t hz)
     int r;
     if (!h || !h->io.set_clock_hz || hz>50000000u ||
         (hz && hz!=144000u && hz!=J250F_IDENT_CLOCK_HZ && hz!=J250F_XO_CLOCK_HZ &&
-         hz!=20000000u && hz!=25000000u))
+         hz!=20000000u && hz!=25000000u && hz!=50000000u))
         return J250F_E_ARGUMENT;
     /* Disable the card clock before changing Qualcomm root frequency. */
     w16(h,J250F_REGION_HC,HC_CLOCK,0);
@@ -556,25 +556,76 @@ static int same_sector_data(const uint8_t *reference,const uint8_t *sample,size_
     return 1;
 }
 
+static int mmc_switch(j250f_emmc *h,uint8_t index,uint8_t value)
+{
+    uint32_t rsp=0, status=0;
+    unsigned elapsed;
+    int rc;
+    rc=short_cmd(h,6,0x03000000u|((uint32_t)index<<16)|((uint32_t)value<<8),
+                 RSP_48_BUSY,&rsp);
+    if (rc) return rc;
+    for (elapsed=0;elapsed<500000;elapsed+=1000) {
+        rc=short_cmd(h,13,h->rca<<16,RSP_48,&status);
+        if (rc) return rc;
+        if (status&(1u<<7)) return J250F_E_PROTOCOL;
+        if ((status&(1u<<8)) && ((status>>9)&0xFu)==4u) return J250F_OK;
+        pause_us(h,1000);
+    }
+    return J250F_E_TIMEOUT;
+}
+
 /* Verify the protective MBR and primary GPT sectors at the faster clock.
- * The existing legacy timing, bus width and oscillator source are retained. */
+ * Upgrade to 8-bit SDR and 50 MHz high-speed with automatic verified fallback. */
 int j250f_enable_xo_transfer_clock(j250f_emmc *h)
 {
     uint8_t reference[2 * J250F_BLOCK_SIZE], sample[sizeof(reference)];
+    uint8_t ctrl;
     int rc;
     if (!h || !h->card_ready || h->frequency_hz!=J250F_IDENT_CLOCK_HZ)
         return J250F_E_NOT_READY;
     rc=j250f_read_blocks(h,0,2,reference);
     if (rc) return rc;
     rc=j250f_set_frequency(h,J250F_XO_CLOCK_HZ);
-    if (!rc) rc=j250f_read_blocks(h,0,2,sample);
-    if (!rc && same_sector_data(reference,sample,sizeof(sample))) return J250F_OK;
+    if (rc || j250f_read_blocks(h,0,2,sample) ||
+        !same_sector_data(reference,sample,sizeof(sample))) {
+        rc=j250f_set_frequency(h,J250F_IDENT_CLOCK_HZ);
+        if (!rc) rc=j250f_read_blocks(h,0,2,sample);
+        if (!rc && same_sector_data(reference,sample,sizeof(sample))) return J250F_OK;
+        h->card_ready=0;
+        return rc ? rc : J250F_E_IO;
+    }
 
-    rc=j250f_set_frequency(h,J250F_IDENT_CLOCK_HZ);
-    if (!rc) rc=j250f_read_blocks(h,0,2,sample);
-    if (!rc && same_sector_data(reference,sample,sizeof(sample))) return J250F_OK;
-    h->card_ready=0;
-    return rc ? rc : J250F_E_IO;
+    /* Try 8-bit bus width (EXT_CSD[183] = 2). */
+    if (!mmc_switch(h,183u,2u)) {
+        ctrl=r8(h,J250F_REGION_HC,HC_HOST_CONTROL);
+        w8(h,J250F_REGION_HC,HC_HOST_CONTROL,(uint8_t)((ctrl&~0x02u)|0x20u));
+        sync_io(h);
+        if (!j250f_read_blocks(h,0,2,sample) &&
+            same_sector_data(reference,sample,sizeof(sample))) {
+            /* Try 50 MHz High-Speed (EXT_CSD[185] = 1). */
+            if (!mmc_switch(h,185u,1u)) {
+                ctrl=r8(h,J250F_REGION_HC,HC_HOST_CONTROL);
+                w8(h,J250F_REGION_HC,HC_HOST_CONTROL,(uint8_t)(ctrl|0x04u));
+                sync_io(h);
+                if (!j250f_set_frequency(h,50000000u) &&
+                    !j250f_read_blocks(h,0,2,sample) &&
+                    same_sector_data(reference,sample,sizeof(sample))) {
+                    return J250F_OK;
+                }
+                (void)j250f_set_frequency(h,J250F_XO_CLOCK_HZ);
+                ctrl=r8(h,J250F_REGION_HC,HC_HOST_CONTROL);
+                w8(h,J250F_REGION_HC,HC_HOST_CONTROL,(uint8_t)(ctrl&~0x04u));
+                sync_io(h);
+                (void)mmc_switch(h,185u,0u);
+            }
+            return J250F_OK;
+        }
+        ctrl=r8(h,J250F_REGION_HC,HC_HOST_CONTROL);
+        w8(h,J250F_REGION_HC,HC_HOST_CONTROL,(uint8_t)(ctrl&~0x22u));
+        sync_io(h);
+        (void)mmc_switch(h,183u,0u);
+    }
+    return J250F_OK;
 }
 
 /* Private log-sector primitive. This deliberately does not alter the public
