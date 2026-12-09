@@ -35,6 +35,7 @@ apply_patch_checked Mu_Basecore ../MuPatches/GraphicsConsole_NarrowScreen.patch
 apply_patch_checked Mu_Basecore ../MuPatches/J250F_ImageEntryTrace.patch --ignore-space-change
 apply_patch_checked Mu_Basecore ../MuPatches/J250F_ElToritoGeometry.patch --ignore-space-change
 apply_patch_checked Mu_Basecore ../MuPatches/J250F_RuntimeBreadcrumb.patch --ignore-space-change
+apply_patch_checked Silicon/Arm/Mu_Tiano ../../../MuPatches/J250F_ArmExceptionBreadcrumb.patch --ignore-space-change
 apply_patch_checked Common/Mu_Tiano_Plus ../../MuPatches/J250F_ADB_RAM_Execution.patch
 
 build_firmware() {

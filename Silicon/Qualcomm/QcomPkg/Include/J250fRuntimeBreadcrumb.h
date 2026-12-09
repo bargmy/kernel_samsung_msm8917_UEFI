@@ -9,6 +9,7 @@
 #define J250F_BREADCRUMB_VIRTUAL_MAP BIT0
 #define J250F_BREADCRUMB_RESET BIT1
 #define J250F_BREADCRUMB_RESET_PTR_CONVERTED BIT2
+#define J250F_BREADCRUMB_CPU_EXCEPTION BIT3
 
 enum {
   J250fVirtualMapNotStarted,
@@ -27,6 +28,14 @@ typedef struct {
   UINT64 ResetDataSize;
   UINT32 VirtualMapStage;
   UINT32 RuntimeImageBase;
+  UINT32 ExceptionType;
+  UINT32 ExceptionPc;
+  UINT32 ExceptionLr;
+  UINT32 ExceptionCpsr;
+  UINT32 ExceptionDfsr;
+  UINT32 ExceptionDfar;
+  UINT32 ExceptionIfsr;
+  UINT32 ExceptionIfar;
 } J250F_RUNTIME_BREADCRUMB;
 
 #endif

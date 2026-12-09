@@ -310,6 +310,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
           Record->ResetType, Record->ResetStatus, Record->ResetDataSize, Record->AtRuntime);
         SerialPortWrite((UINT8 *)Text, Len);
       }
+      if ((Record->Flags & J250F_BREADCRUMB_CPU_EXCEPTION) != 0) {
+        Len = AsciiSPrint(Text, sizeof(Text),
+          "[RAMLOG] previous boot ARM exception type=%u PC=%08x LR=%08x CPSR=%08x DFSR=%08x DFAR=%08x IFSR=%08x IFAR=%08x\r\n",
+          Record->ExceptionType, Record->ExceptionPc, Record->ExceptionLr,
+          Record->ExceptionCpsr, Record->ExceptionDfsr, Record->ExceptionDfar,
+          Record->ExceptionIfsr, Record->ExceptionIfar);
+        SerialPortWrite((UINT8 *)Text, Len);
+      }
     }
     Record->Flags = 0;
     Record->VirtualMapStage = J250fVirtualMapNotStarted;

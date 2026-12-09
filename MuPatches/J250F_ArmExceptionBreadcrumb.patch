@@ -1,0 +1,60 @@
+--- a/ArmPkg/Library/DefaultExceptionHandlerLib/Arm/DefaultExceptionHandler.c
++++ b/ArmPkg/Library/DefaultExceptionHandlerLib/Arm/DefaultExceptionHandler.c
+@@ -22,6 +22,9 @@
+
+ #include <Protocol/DebugSupport.h>
+ #include <Library/DefaultExceptionHandlerLib.h>
++#if defined (J250F_PLATFORM)
++#include <J250fRuntimeBreadcrumb.h>
++#endif
+
+ //
+ // Maximum number of characters to print to serial (UINT8s) and to console if
+@@ -212,6 +215,37 @@
+   BOOLEAN  DfsrWrite;
+   UINT32   PcAdjust;
+
++#if defined (J250F_PLATFORM)
++  if (ExceptionType == EXCEPT_ARM_UNDEFINED_INSTRUCTION ||
++      ExceptionType == EXCEPT_ARM_PREFETCH_ABORT ||
++      ExceptionType == EXCEPT_ARM_DATA_ABORT) {
++    UINT32 Translation;
++    UINT32 Address = J250F_BREADCRUMB_BASE;
++    // ATS1CPW: verify the current mapping before writing from exception context.
++    __asm__ volatile ("mcr p15, 0, %1, c7, c8, 1\n\tisb\n\t"
++                      "mrc p15, 0, %0, c7, c4, 0"
++                      : "=r" (Translation) : "r" (Address) : "memory");
++    if ((Translation & (0xFFFFF000U | BIT0)) == Address) {
++      volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)Address;
++      CONST EFI_SYSTEM_CONTEXT_ARM *Arm = SystemContext.SystemContextArm;
++      if (Record->Magic == J250F_BREADCRUMB_MAGIC &&
++          (Record->Flags & J250F_BREADCRUMB_CPU_EXCEPTION) == 0) {
++        Record->ExceptionType = (UINT32)ExceptionType;
++        Record->ExceptionPc = Arm->PC;
++        Record->ExceptionLr = Arm->LR;
++        Record->ExceptionCpsr = Arm->CPSR;
++        Record->ExceptionDfsr = Arm->DFSR;
++        Record->ExceptionDfar = Arm->DFAR;
++        Record->ExceptionIfsr = Arm->IFSR;
++        Record->ExceptionIfar = Arm->IFAR;
++        MemoryFence ();
++        Record->Flags |= J250F_BREADCRUMB_CPU_EXCEPTION;
++        MemoryFence ();
++      }
++    }
++  }
++#endif
++
+   PcAdjust = 0;
+
+   CharCount = AsciiSPrint (
+--- a/ArmPkg/Library/DefaultExceptionHandlerLib/DefaultExceptionHandlerLib.inf
++++ b/ArmPkg/Library/DefaultExceptionHandlerLib/DefaultExceptionHandlerLib.inf
+@@ -28,6 +28,7 @@
+ [Packages]
+   MdePkg/MdePkg.dec
+   ArmPkg/ArmPkg.dec
++  QcomPkg/QcomPkg.dec
+
+ [LibraryClasses]
+   UefiLib
