@@ -40,7 +40,7 @@ J250fGopRepairCommand(OUT CHAR8 *Out, IN UINTN Cap)
     return 0;
   Before = gBS->LocateProtocol(
     &gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
-  Publish = J250fGopPublish(NULL, NULL, FALSE);
+  Publish = J250fGopPublish(NULL, NULL);
   Gop = NULL;
   After = gBS->LocateProtocol(
     &gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);

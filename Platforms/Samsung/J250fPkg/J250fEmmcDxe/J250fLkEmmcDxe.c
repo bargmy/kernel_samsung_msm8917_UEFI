@@ -251,9 +251,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     BOOLEAN FallbackAttempted = FALSE;
     if (EFI_ERROR(GopStatus) || Gop == NULL) {
       FallbackAttempted = TRUE;
-      /* ADB recovery must preserve Samsung's working framebuffer. It must
-         never experiment with MDP or 32-bit scanout while debugging GOP. */
-      InstallStatus = J250fGopPublish(ImageHandle, SystemTable, FALSE);
+      InstallStatus = J250fGopPublish(ImageHandle, SystemTable);
     } else {
       InstallStatus = EFI_ALREADY_STARTED;
     }

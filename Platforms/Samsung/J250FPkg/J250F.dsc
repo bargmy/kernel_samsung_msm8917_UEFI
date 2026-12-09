@@ -73,8 +73,8 @@
   gQcomPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"j2y18lte"
   gQcomPkgTokenSpaceGuid.PcdSmbiosBoardModel|"j2y18lte"
 
-  # Simple FrameBuffer (Samsung 540x960 qHD display panel, 24bpp RGB888 native unpadded, base 0xA800035A)
-  gQcomPkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x00000000A800035A
+  # Inherited MDP scanout for the Samsung 540x960 panel, packed BGR888.
+  gQcomPkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x00000000A8001000
   gQcomPkgTokenSpaceGuid.PcdMipiFrameBufferWidth|540
   gQcomPkgTokenSpaceGuid.PcdMipiFrameBufferHeight|960
   gQcomPkgTokenSpaceGuid.PcdMipiFrameBufferPixelBpp|24

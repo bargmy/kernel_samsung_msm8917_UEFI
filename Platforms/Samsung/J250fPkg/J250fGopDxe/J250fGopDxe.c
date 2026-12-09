@@ -1,17 +1,10 @@
 /** @file
   Samsung J250F inherited-framebuffer GOP.
 
-  This is deliberately NOT a display controller mode-setting driver.  Samsung
-  aboot initializes the DSI panel; this DXE exposes the scanned-out buffer.
-
-  Known J250F handoff: 540x960 packed RGB888, at 0xA800035A.  UEFI requires
-  PixelBltOnly for a format that cannot be described by standard 32-bit GOP
-  pixel formats.  Never pretend packed 24-bit hardware is linear BGRX.
-
-  J250fMdp32.c can attempt a STRICTLY-GUARDED conversion of an already
-  running Samsung splash pipe to a newly reserved physical BGRX scanout.
-  If register checks fail, the original 24-bit GOP remains active. This
-  transition is experimental until physically tested on the J250F.
+  Samsung aboot initializes the panel with packed BGR888 scanout. The GOP
+  exposes a separate linear BGRX framebuffer to Windows and mirrors it to
+  the panel until the Windows handoff. At ExitBootServices the display pipe
+  can switch to direct BGRX scanout without changing the panel mode.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -92,9 +85,7 @@ STATIC_ASSERT(sizeof(J250F_FRAME_MARKER) == 8U, "Windows frame marker layout");
 STATIC_ASSERT(J250F_SHADOW_WIDTH * J250F_SHADOW_HEIGHT * 4U + sizeof(J250F_FRAME_MARKER) <=
               J250F_SHADOW_SIZE, "Windows frame must fit the reserved range");
 
-EFI_STATUS EFIAPI J250fTryNativeBgrx(
-  IN UINT64 OldAddress, IN UINT32 Width, IN UINT32 Height,
-  IN UINT32 Stride, OUT EFI_PHYSICAL_ADDRESS *NewAddress);
+EFI_STATUS EFIAPI J250fStartWindowsScanout(VOID);
 
 STATIC EFI_STATUS EFIAPI J250fQueryMode(
   IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
@@ -152,7 +143,7 @@ STATIC UINT8 *WindowsPixel(UINTN X, UINTN Y)
   return mShadowBgrx + (Y * mStride + X) * 4;
 }
 
-/* The inherited 24-bit Samsung panel buffer uses R, G, B byte order.
+/* The inherited 24-bit Samsung panel buffer uses B, G, R byte order.
    The optional 32-bit case must match the ACTUAL MDP scanout byte order. */
 STATIC VOID
 PutPixel(UINTN X, UINTN Y, CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
@@ -163,9 +154,9 @@ PutPixel(UINTN X, UINTN Y, CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
     return;
   }
   if (mBytesPerPixel == 3) {
-    Dst[0] = P->Red;
+    Dst[0] = P->Blue;
     Dst[1] = P->Green;
-    Dst[2] = P->Blue;
+    Dst[2] = P->Red;
   } else {
     if (mNativeBgrx) {
       Dst[0] = P->Blue;
@@ -190,9 +181,9 @@ GetPixel(UINTN X, UINTN Y, EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P)
     return;
   }
   if (mBytesPerPixel == 3) {
-    P->Red = Src[0];
+    P->Blue = Src[0];
     P->Green = Src[1];
-    P->Blue = Src[2];
+    P->Red = Src[2];
   } else {
     if (mNativeBgrx) {
       P->Blue = Src[0];
@@ -389,9 +380,9 @@ STATIC VOID ComposePanelLog(UINTN FirstRow, BOOLEAN Visible) {
         Dst[0] = Dst[1] = Dst[2] = 255;
       } else {
         UINTN Shift = Visible ? 1 : 0;
-        Dst[0] = Src[2] >> Shift;
+        Dst[0] = Src[0] >> Shift;
         Dst[1] = Src[1] >> Shift;
-        Dst[2] = Src[0] >> Shift;
+        Dst[2] = Src[2] >> Shift;
       }
     }
   }
@@ -421,9 +412,9 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   for (I = 0; I < Total; ++I) {
     if (mShadowRepaint || Src[0] != Snap[0] || Src[1] != Snap[1] || Src[2] != Snap[2]) {
       if (I < FirstLogRow * mStride) {
-        Dst[0] = Src[2]; /* R */
+        Dst[0] = Src[0]; /* B */
         Dst[1] = Src[1]; /* G */
-        Dst[2] = Src[0]; /* B */
+        Dst[2] = Src[2]; /* R */
       } else {
         LogPixelsChanged = TRUE;
       }
@@ -456,7 +447,8 @@ STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
       (UINTN)mPixels == J250F_PANEL_BASE) {
     Marker->Crc = CalculateCrc32(mShadowBgrx, mMode.FrameBufferSize);
     MemoryFence();
-    Marker->Magic = J250F_FRAME_MARKER_MAGIC;
+    Marker->Magic = EFI_ERROR(J250fStartWindowsScanout())
+      ? J250F_FRAME_MARKER_MAGIC : J250F_FRAME_DIRECT_MAGIC;
     WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
   }
 }
@@ -496,7 +488,7 @@ STATIC VOID CapturePreviousFrame(IN CONST UINT8 *Pixels, IN UINTN Bytes) {
 
   Marker->Magic = 0;
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
-  if (Magic != J250F_FRAME_MARKER_MAGIC) {
+  if (Magic != J250F_FRAME_MARKER_MAGIC && Magic != J250F_FRAME_DIRECT_MAGIC) {
     DEBUG((DEBUG_WARN, "[WINDOWS FRAME] previous handoff marker unavailable\n"));
     return;
   }
@@ -519,12 +511,10 @@ STATIC VOID CapturePreviousFrame(IN CONST UINT8 *Pixels, IN UINTN Bytes) {
 
 EFI_STATUS EFIAPI
 J250fGopPublish(IN EFI_HANDLE ImageHandle,
-                 IN EFI_SYSTEM_TABLE *SystemTable,
-                 IN BOOLEAN TryNative32)
+                 IN EFI_SYSTEM_TABLE *SystemTable)
 {
   UINT64 Address = FixedPcdGet64(PcdMipiFrameBufferAddress);
   UINT32 Bpp = FixedPcdGet32(PcdMipiFrameBufferPixelBpp);
-  EFI_PHYSICAL_ADDRESS NativeFb = 0;
   EFI_GRAPHICS_OUTPUT_PROTOCOL *ExistingGop = NULL;
   UINTN Bytes;
   EFI_STATUS Status;
@@ -565,25 +555,6 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
   if (Bpp == 32 && ((Address & 3u) != 0))
     return EFI_UNSUPPORTED;
 
-  /* Samsung starts in known-good packed RGB888; attempt an isolated
-     native BGRX scanout only after verifying the inherited MDP registers.
-     Failed probes leave the original GOP untouched and working. */
-  if (Bpp == 24 && TryNative32) {
-    EFI_STATUS NativeStatus = J250fTryNativeBgrx(
-      Address, (UINT32)mWidth, (UINT32)mHeight, (UINT32)mStride, &NativeFb);
-    if (!EFI_ERROR(NativeStatus)) {
-      Address = NativeFb;
-      Bpp = 32;
-      Bytes = 4;
-      mFramebufferBytes = mStride * mHeight * Bytes;
-      mNativeBgrx = TRUE;
-    } else {
-      DEBUG((DEBUG_WARN,
-        "J250F GOP: MDP32 unavailable, retaining RGB888 BLT scanout (%r)\n",
-        NativeStatus));
-    }
-  }
-
   mPixels = (UINT8 *)(UINTN)Address;
   mBytesPerPixel = Bytes;
   ZeroMem(&mInfo, sizeof(mInfo));
@@ -610,9 +581,9 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       EFI_PHYSICAL_ADDRESS SnapRam = 0;
       mShadowBgrx = Dst;
       for (I = 0; I < Total; ++I) {
-        Dst[0] = Src[2]; /* B */
+        Dst[0] = Src[0]; /* B */
         Dst[1] = Src[1]; /* G */
-        Dst[2] = Src[0]; /* R */
+        Dst[2] = Src[2]; /* R */
         Dst[3] = 0;
         Src += 3;
         Dst += 4;
@@ -700,7 +671,5 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
 EFI_STATUS EFIAPI
 J250fGopEntry(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 {
-  /* Early dedicated GOP DXE preserves experimental native-32-bit detection.
-     The ADB/eMMC recovery path instead uses Publish(FALSE). */
-  return J250fGopPublish(ImageHandle, SystemTable, TRUE);
+  return J250fGopPublish(ImageHandle, SystemTable);
 }

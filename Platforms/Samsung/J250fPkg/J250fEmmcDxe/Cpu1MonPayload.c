@@ -165,9 +165,9 @@ static void display_scanline(uint32_t row) {
     (J250F_PANEL_BASE + row * J250F_SHADOW_WIDTH * 3U);
   for (uint32_t x = 0; x < J250F_SHADOW_WIDTH; ++x) {
     uint32_t pixel = source[x];
-    panel[0] = (uint8_t)(pixel >> 16);
+    panel[0] = (uint8_t)pixel;
     panel[1] = (uint8_t)(pixel >> 8);
-    panel[2] = (uint8_t)pixel;
+    panel[2] = (uint8_t)(pixel >> 16);
     panel += 3;
   }
 }
