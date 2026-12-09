@@ -10,4 +10,5 @@ EFI_STATUS J250fUsbGadgetStart(J250F_USB_DIAG_COMMAND Command);
 VOID J250fUsbGadgetSetOutHandler(J250F_USB_OUT_COMMAND OutCommand);
 EFI_STATUS J250fUsbGadgetPoll(VOID);
 VOID J250fUsbGadgetStop(VOID);
+EFI_STATUS J250fUsbGadgetStopAtExitBootServices(VOID);
 #endif

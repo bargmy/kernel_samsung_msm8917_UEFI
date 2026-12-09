@@ -11,6 +11,7 @@
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Uefi.h>
 
@@ -169,7 +170,7 @@ STATIC EFI_STATUS WaitMask(UINTN Offset, UINT32 Mask, UINT32 Expected,
   for (I = 0; I < Tries; ++I) {
     if ((R(Offset) & Mask) == Expected)
       return EFI_SUCCESS;
-    gBS->Stall(10);
+    MicroSecondDelay(10);
   }
   return EFI_TIMEOUT;
 }
@@ -559,21 +560,34 @@ EFI_STATUS J250fUsbGadgetPoll(VOID) {
 VOID J250fUsbGadgetSetOutHandler(J250F_USB_OUT_COMMAND OutCommand) {
   mOutCommand = OutCommand;
 }
-VOID J250fUsbGadgetStop(VOID) {
+STATIC EFI_STATUS StopGadget(BOOLEAN ReleaseDma) {
+  EFI_STATUS Status;
   if (!mStarted)
-    return;
-  if (!EFI_ERROR(Quiesce()))
+    return EFI_SUCCESS;
+  Status = Quiesce();
+  if (ReleaseDma && !EFI_ERROR(Status)) {
     gBS->FreePages(mDma, 5);
-  else {
+  } else {
     mDmaQuarantined = TRUE;
-    DEBUG(
-        (DEBUG_ERROR, "J250F USB: DMA stop failed; reserved pages retained\n"));
   }
   mStarted = FALSE;
   mCommand = NULL;
   mOutCommand = NULL;
   mBuffer = NULL;
   mQh = NULL;
+  return Status;
+}
+
+VOID J250fUsbGadgetStop(VOID) {
+  if (EFI_ERROR(StopGadget(TRUE))) {
+    DEBUG((DEBUG_ERROR, "J250F USB: DMA stop failed; reserved pages retained\n"));
+  }
+}
+
+EFI_STATUS J250fUsbGadgetStopAtExitBootServices(VOID) {
+  /* The OS has its final memory map. Quiesce DMA with the existing reserved
+     pages in place, without calling Boot Services or freeing memory. */
+  return StopGadget(FALSE);
 }
 
 /* Descriptor and payload buffers occupy separate cache lines/pages. ADB USB

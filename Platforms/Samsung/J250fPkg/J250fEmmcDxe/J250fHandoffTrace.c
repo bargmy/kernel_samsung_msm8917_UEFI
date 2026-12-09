@@ -123,6 +123,7 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   BOOLEAN Trace = Active();
   J250fPyUsbRecordEbsAttempt();
   if (Trace) {
+    J250fRamLogExitState(J250F_EXIT_ENTERED);
     mLogging = TRUE;
     /* The existing logger flush uses no pool/page allocation. Never log after
        successful EBS; its callback restores these hooks before OS ownership. */
@@ -131,6 +132,9 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     mLogging = FALSE;
   }
   Status = mExit(Image, MapKey);
+  if (Trace) {
+    J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_FAILED : J250F_EXIT_RETURNED);
+  }
   if (EFI_ERROR(Status) && Trace && mInstalled) {
     mLogging = TRUE;
     HANDOFF_MESSAGE("[WP81 HANDOFF] ExitBootServices RETURN %r\r\n", Status);

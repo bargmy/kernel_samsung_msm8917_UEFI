@@ -4,6 +4,7 @@
   SPDX-License-Identifier: BSD-2-Clause
 **/
 #include <Uefi.h>
+#include <Guid/EventGroup.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 #include <Library/BaseMemoryLib.h>
@@ -67,20 +68,13 @@ STATIC VOID EFIAPI UsbTimerCallback(IN EFI_EVENT Event, IN VOID *Context) {
 }
 
 STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Context) {
-  CHAR8 Msg[96];
-  UINTN Len;
+  EFI_STATUS Status;
   (VOID)Event;
   (VOID)Context;
-  Len = AsciiSPrint(Msg, sizeof(Msg), "[USB] ExitBootServices callback: stopping gadget\r\n");
-  SerialPortWrite((UINT8 *)Msg, Len);
-  J250fRamLogWrite(Msg, Len);
-  if (mUsbTimerEvent != NULL) {
-    (VOID)gBS->SetTimer(mUsbTimerEvent, TimerCancel, 0);
-    (VOID)gBS->CloseEvent(mUsbTimerEvent);
-    mUsbTimerEvent = NULL;
-  }
+  J250fRamLogExitState(J250F_EXIT_USB_ENTERED);
+  Status = J250fUsbGadgetStopAtExitBootServices();
+  J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_USB_FAILED : J250F_EXIT_USB_STOPPED);
   J250fHandoffTraceStop();
-  J250fUsbGadgetStop();
 }
 
 typedef struct {
@@ -291,6 +285,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     SerialPortWrite((UINT8 *)Text, Len);
   }
   J250fRamLogInit();
+  {
+    UINT32 PreviousExitState = J250fRamLogPreviousExitState();
+    if (PreviousExitState != 0) {
+      Len = AsciiSPrint(Text, sizeof(Text),
+        "[RAMLOG] previous boot ExitBootServices stage=%u\r\n", PreviousExitState);
+      SerialPortWrite((UINT8 *)Text, Len);
+    }
+  }
   J250fRamLogMarker(0, TRUE);
   Len=AsciiSPrint(Text,sizeof(Text),"[RAMLOG] DXE entry reached\r\n");
   J250fRamLogWrite(Text,Len);

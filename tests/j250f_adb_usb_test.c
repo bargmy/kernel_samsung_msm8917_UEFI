@@ -62,6 +62,7 @@ static EFI_STATUS EFIAPI Stall(UINTN N) {
   (VOID) N;
   return EFI_SUCCESS;
 }
+UINTN EFIAPI MicroSecondDelay(UINTN N) { return N; }
 static EFI_STATUS EFIAPI Alloc(EFI_ALLOCATE_TYPE T, EFI_MEMORY_TYPE M, UINTN N,
                                EFI_PHYSICAL_ADDRESS *A) {
   CHECK(T == AllocateMaxAddress && M == EfiReservedMemoryType && N == 5);
@@ -136,6 +137,11 @@ int main(void) {
   CHECK(J250fUsbGadgetStart(Diag) == EFI_DEVICE_ERROR && Freed == 1);
   CHECK(munmap(Pages, 5 * 4096) ==
         0); // fixture cleanup after mocked hardware stops
+  mStarted = TRUE;
+  FailReset = FALSE;
+  gBS = NULL;
+  CHECK(J250fUsbGadgetStopAtExitBootServices() == EFI_SUCCESS);
+  CHECK(Freed == 1 && !mStarted && mDmaQuarantined);
   puts("PASS: actual USB gadget CNXN bulk header/payload split, full-speed "
        "descriptor, OS descriptors, reset fallback and retained DMA on stop "
        "failure");

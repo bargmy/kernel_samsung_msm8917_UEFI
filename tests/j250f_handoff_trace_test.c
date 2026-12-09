@@ -4,10 +4,8 @@
 #include <string.h>
 #undef NULL
 #include <Uefi.h>
-#define J250F_RAM_LOG_H_
-STATIC VOID J250fRamLogWrite(CONST CHAR8 *Text, UINTN Length) {
-  (VOID)Text; (VOID)Length;
-}
+STATIC UINT32 MockRam[0x100000 / sizeof(UINT32)];
+#define J250F_RAMLOG_BASE ((UINTN)MockRam)
 #include "../Platforms/Samsung/J250fPkg/J250fEmmcDxe/J250fHandoffTrace.c"
 #define CHECK(X) do { if(!(X)) { fprintf(stderr,"FAIL %d %s\n",__LINE__,#X); exit(1); } } while(0)
 STATIC EFI_BOOT_SERVICES Bs;
@@ -91,6 +89,8 @@ STATIC VOID EFIAPI OriginalReset(EFI_RESET_TYPE Type,EFI_STATUS Status,UINTN Byt
   ++Resets;
 }
 STATIC VOID Fixture(VOID) {
+  memset(MockRam,0,sizeof(MockRam));
+  J250fRamLogInit();
   memset(&Bs,0,sizeof(Bs)); memset(&Rt,0,sizeof(Rt)); memset(&Info,0,sizeof(Info));
   Bs.Hdr.HeaderSize=sizeof(Bs); Rt.Hdr.HeaderSize=sizeof(Rt); Bs.Hdr.CRC32=123; Rt.Hdr.CRC32=456;
   Bs.LoadImage=OriginalLoad; Bs.StartImage=OriginalStart; Bs.ExitBootServices=OriginalExit;
@@ -128,12 +128,16 @@ int main(void) {
   Ready=FALSE; Before=Messages; gBS->StartImage(Handle,&Bytes,&Data); CHECK(Messages==Before && Starts==2);
   Ready=TRUE; Recurse=TRUE; gBS->LoadImage(TRUE,NULL,NULL,NULL,0,&Image); CHECK(Loads==3 && !Recurse);
   CHECK(gBS->ExitBootServices(Handle,42)==EFI_INVALID_PARAMETER && mInstalled);
+  CHECK(MockRam[3]==J250F_EXIT_FAILED);
   CHECK(strstr(LastMessage,"ExitBootServices RETURN")!=NULL);
   StartExits=TRUE; ExitResult=EFI_SUCCESS; CHECK(gBS->StartImage(Handle,&Bytes,&Data)==EFI_SUCCESS);
   CHECK(!mInstalled && gBS->LoadImage==OriginalLoad && gBS->StartImage==OriginalStart &&
         gBS->ExitBootServices==OriginalExit && gRT->ResetSystem==OriginalReset &&
         gBS->LocateDevicePath==OriginalLocatePath);
   CHECK(strstr(LastMessage,"ExitBootServices ENTER")!=NULL);
+  CHECK(MockRam[3]==J250F_EXIT_RETURNED);
+  J250fRamLogInit();
+  CHECK(J250fRamLogPreviousExitState()==J250F_EXIT_RETURNED);
   Fixture(); FailCrc=2; CHECK(J250fHandoffTraceInstall()==EFI_DEVICE_ERROR);
   CHECK(!mInstalled && Bs.Hdr.CRC32==123 && Rt.Hdr.CRC32==456 && Bs.LoadImage==OriginalLoad && Rt.ResetSystem==OriginalReset);
   puts("handoff hooks: forwarding, CRC rollback, recursion, reset and EBS restoration: PASS");

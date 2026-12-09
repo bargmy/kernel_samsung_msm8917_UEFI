@@ -4,7 +4,7 @@
   A 1 MiB reserved, write-through DRAM region at 0xA7F00000 survives watchdog
   and warm resets. Layout: [0x00000..0x7FFFF] current boot, [0x80000..0xFFFFF]
   previous boot (copied by J250fRamLogInit). Each half starts with a 16 byte
-  header {Magic, Head, Seq, Reserved} followed by ASCII text.
+  header {Magic, Head, Seq, ExitState} followed by ASCII text.
   Nothing here touches eMMC.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -14,10 +14,31 @@
 
 #include <Uefi.h>
 
+#ifndef J250F_RAMLOG_BASE
 #define J250F_RAMLOG_BASE   0xA7F00000u
+#endif
 #define J250F_RAMLOG_HALF   0x00080000u
 #define J250F_RAMLOG_HDR    16u
 #define J250F_RAMLOG_MAGIC  0x4A4C4F47u
+
+#define J250F_EXIT_ENTERED      1u
+#define J250F_EXIT_USB_ENTERED  2u
+#define J250F_EXIT_USB_STOPPED  3u
+#define J250F_EXIT_USB_FAILED   4u
+#define J250F_EXIT_RETURNED     5u
+#define J250F_EXIT_FAILED       6u
+
+static inline void J250fRamLogExitState(UINT32 State)
+{
+  volatile UINT32 *Header = (volatile UINT32 *)(UINTN)J250F_RAMLOG_BASE;
+  if (Header[0] == J250F_RAMLOG_MAGIC) Header[3] = State;
+}
+
+static inline UINT32 J250fRamLogPreviousExitState(void)
+{
+  volatile UINT32 *Header = (volatile UINT32 *)(UINTN)(J250F_RAMLOG_BASE + J250F_RAMLOG_HALF);
+  return Header[0] == J250F_RAMLOG_MAGIC ? Header[3] : 0;
+}
 
 /* Inherited Samsung 540x960 packed RGB888 panel buffer. */
 #define J250F_RAMLOG_FB     0xA800035Au
