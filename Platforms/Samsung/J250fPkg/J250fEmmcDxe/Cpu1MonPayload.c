@@ -30,6 +30,7 @@
 #define USBINTR      0x148U
 #define DEVICEADDR   0x154U
 #define ENDPOINTLIST 0x158U
+#define ULPI         0x170U
 #define PORTSC       0x184U
 #define GENCONFIG2   0x0A0U
 #define USBMODE      0x1A8U
@@ -281,25 +282,32 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
   log_event(0x52425355U /* "USBR" */, mbox->UsbResets, mmio_read(USB_BASE + USBSTS), mmio_read(USB_BASE + PORTSC), 0U);
 }
 
+static void ulpi_write(uint8_t reg, uint8_t val) {
+  uint32_t t;
+  mmio_write(USB_BASE + ULPI, (1U << 30) | (1U << 29) | ((uint32_t)reg << 16) | val);
+  for (t = 0; t < 200000U && (mmio_read(USB_BASE + ULPI) & (1U << 30)); t++) {}
+}
+
 static void usb_init(volatile CPU1_MAILBOX *mbox) {
   uint32_t t;
   mbox->UsbState = 1;
 
-  mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
-  for (t = 0; t < 100000U && (mmio_read(USB_BASE + USBCMD) & CMD_RUN); t++) {}
-
-  mmio_write(USB_BASE + USBCMD, CMD_RESET);
+  mmio_write(USB_BASE + USBCMD, CMD_ITC | CMD_RESET);
   for (t = 0; t < 200000U && (mmio_read(USB_BASE + USBCMD) & CMD_RESET); t++) {}
 
-  mmio_write(USB_BASE + USBMODE, 0x0A); /* Device mode + SLOM */
-  mmio_write(USB_BASE + GENCONFIG2, mmio_read(USB_BASE + GENCONFIG2) | (1U << 4));
-  mmio_write(USB_BASE + PORTSC, mmio_read(USB_BASE + PORTSC) & ~(1U << 24));
-  mmio_write(USB_BASE + ENDPOINTLIST, DMA_QH_BASE);
-  mmio_write(USB_BASE + USBINTR, 0);
-  mmio_write(USB_BASE + USBSTS, 0xFFFFFFFFU);
+  mmio_write(USB_BASE + PORTSC, 0x80000000U);
+  ulpi_write(0x97U, 0x03U);
+  mmio_write(USB_BASE + GENCONFIG2, mmio_read(USB_BASE + GENCONFIG2) | (1U << 7));
+  mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_SESSVALID);
+  mmio_write(USB_BASE + 0x090U, 0U);
+  mmio_write(USB_BASE + 0x098U, 8U);
+  mmio_write(USB_BASE + USBMODE, 2U);
 
   usb_reset_bus(mbox);
-  mmio_write(USB_BASE + USBCMD, CMD_RUN | CMD_ITC | CMD_SESSVALID);
+  mmio_write(USB_BASE + ENDPOINTLIST, DMA_QH_BASE);
+  mmio_write(USB_BASE + USBSTS, 0xFFFFFFFFU);
+  mmio_write(USB_BASE + USBINTR, 0U);
+  mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_ITC | CMD_RUN);
   mbox->UsbState = 2;
   log_event(0x49425355U /* "USBI" */, mmio_read(USB_BASE + USBMODE), mmio_read(USB_BASE + PORTSC), mmio_read(USB_BASE + USBSTS), 0U);
 }
