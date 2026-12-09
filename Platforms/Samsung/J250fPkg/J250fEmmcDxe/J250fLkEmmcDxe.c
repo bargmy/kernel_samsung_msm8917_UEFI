@@ -350,11 +350,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       J250fRamLogWrite(Text,Len);
       J250fPyUsbSetFlags(0x3U);
       for (W = 0; W < 5000 && !J250fPyUsbHoldRequested(); ++W) {
+        PyUsbPollDirect();
         J250fPyUsbProcessJob();
         gBS->Stall(1000);
       }
       if (J250fPyUsbHoldRequested()) {
         while (!J250fAdbShellExitRequested()) {
+          PyUsbPollDirect();
           J250fPyUsbProcessJob();
           gBS->Stall(1000);
         }
@@ -368,6 +370,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     "PyUSB super-access session stays active.\r\n",Status,mPublished?"YES (read-only)":"NO");
   SerialPortWrite((UINT8*)Text,Len);
   while(!J250fAdbShellExitRequested()) {
+    PyUsbPollDirect();
     J250fPyUsbProcessJob();
     gBS->Stall(1000);
   }
