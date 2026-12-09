@@ -106,8 +106,8 @@ fi
 
 # J250F DEBUG ADB loader policy; the code is inactive without its platform flag.
 if [ "${TARGET_DEVICE}" = "J250F" ]; then
-    if ! git -C Mu_Basecore apply --reverse --check ../MuPatches/J250F_ElToritoGeometry.patch 2>/dev/null; then
-        git -C Mu_Basecore apply ../MuPatches/J250F_ElToritoGeometry.patch ||
+    if ! git -C Mu_Basecore apply --ignore-space-change --reverse --check ../MuPatches/J250F_ElToritoGeometry.patch 2>/dev/null; then
+        git -C Mu_Basecore apply --ignore-space-change ../MuPatches/J250F_ElToritoGeometry.patch ||
             _error "Could not apply J250F El Torito geometry patch."
     fi
 
