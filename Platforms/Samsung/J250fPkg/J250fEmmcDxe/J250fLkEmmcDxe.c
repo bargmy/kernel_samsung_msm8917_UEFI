@@ -36,6 +36,7 @@ extern EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID);
 extern VOID EFIAPI J250fHandoffTraceStop(VOID);
 #include <J250fRamLog.h>
 #include <J250fRuntimeBreadcrumb.h>
+#include "J250fWindowsBugCheck.h"
 extern VOID EFIAPI J250fPyUsbInit(EFI_HANDLE ImageHandle, UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbSetFlags(UINT32 Flags);
 extern VOID EFIAPI J250fPyUsbTick(VOID);
@@ -316,6 +317,19 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
           Record->ExceptionType, Record->ExceptionPc, Record->ExceptionLr,
           Record->ExceptionCpsr, Record->ExceptionDfsr, Record->ExceptionDfar,
           Record->ExceptionIfsr, Record->ExceptionIfar);
+        SerialPortWrite((UINT8 *)Text, Len);
+      }
+      if ((Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) != 0) {
+        UINT32 Base = Record->WindowsKernelBase;
+        if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((VOID *)(UINTN)Base)) {
+          CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
+          Len = AsciiSPrint(Text, sizeof(Text),
+            "[WINDOWS BUGCHECK] previous boot code=0x%08x parameters=%08x,%08x,%08x,%08x\r\n",
+            BugCheck[0], BugCheck[1], BugCheck[2], BugCheck[3], BugCheck[4]);
+        } else {
+          Len = AsciiSPrint(Text, sizeof(Text),
+            "[WINDOWS BUGCHECK] kernel at %08x did not survive reboot\r\n", Base);
+        }
         SerialPortWrite((UINT8 *)Text, Len);
       }
     }

@@ -10,7 +10,7 @@ from pathlib import Path
 SECTOR_SIZE = 512
 SECTOR_COUNT = 2048
 TEMPLATE_SIZE = SECTOR_SIZE * SECTOR_COUNT
-MAX_BOOT_LOGS = 32
+MAX_BOOT_LOGS = 48
 HEADER_SIZE = 32
 PAYLOAD_SIZE = SECTOR_SIZE - HEADER_SIZE
 HEADER_PREFIX = b"J250FLOG2 "
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     series_parser = subparsers.add_parser("create-series", help="create numbered boot log templates")
     series_parser.add_argument("directory", type=Path)
     series_parser.add_argument("--count", type=int, default=8, choices=range(1, MAX_BOOT_LOGS + 1),
-                               metavar="1..32")
+                               metavar=f"1..{MAX_BOOT_LOGS}")
     extract_parser = subparsers.add_parser("extract", help="validate and extract USED records")
     extract_parser.add_argument("template", type=Path)
     extract_parser.add_argument("output", type=Path)

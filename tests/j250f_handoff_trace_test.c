@@ -5,7 +5,9 @@
 #undef NULL
 #include <Uefi.h>
 STATIC UINT32 MockRam[0x100000 / sizeof(UINT32)];
+STATIC UINT64 MockBreadcrumb[16];
 #define J250F_RAMLOG_BASE ((UINTN)MockRam)
+#define J250F_BREADCRUMB_BASE ((UINTN)MockBreadcrumb)
 #include "../Platforms/Samsung/J250fPkg/J250fEmmcDxe/J250fHandoffTrace.c"
 #define CHECK(X) do { if(!(X)) { fprintf(stderr,"FAIL %d %s\n",__LINE__,#X); exit(1); } } while(0)
 STATIC EFI_BOOT_SERVICES Bs;
@@ -18,6 +20,10 @@ EFI_GUID gEfiLoadedImageProtocolGuid;
 EFI_GUID gEfiDevicePathProtocolGuid;
 EFI_GUID gJ250fDisplaySyncProtocolGuid;
 VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {}
+INTN EFIAPI CompareMem(CONST VOID *Left, CONST VOID *Right, UINTN Size) {
+  return memcmp(Left, Right, Size);
+}
+VOID EFIAPI MemoryFence(VOID) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 STATIC BOOLEAN PanelSuppressed;
 BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress) {
   BOOLEAN Previous = PanelSuppressed;

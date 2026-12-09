@@ -181,7 +181,7 @@ STATIC EFI_STATUS LogStage(EXT4_VOLUME *V, CONST EXT4_NODE *Folder) {
   UINT32 Slot, Inode;
   mLogMapped = FALSE;
   mLogNext = LOG_SECTORS;
-  for (Slot = 1; Slot <= 32; ++Slot) {
+  for (Slot = 1; Slot <= 48; ++Slot) {
     Name[6] = (CHAR16)(L'0' + Slot / 10);
     Name[7] = (CHAR16)(L'0' + Slot % 10);
     Status = Ext4Lookup(V, Folder, Name, &Inode);

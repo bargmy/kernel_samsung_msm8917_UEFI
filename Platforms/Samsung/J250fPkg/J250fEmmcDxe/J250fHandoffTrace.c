@@ -4,12 +4,15 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/J250fDisplaySync.h>
 #include <Protocol/LoadedImage.h>
+#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <J250fRamLog.h>
+#include <J250fRuntimeBreadcrumb.h>
+#include "J250fWindowsBugCheck.h"
 
 STATIC EFI_IMAGE_LOAD mLoad;
 STATIC EFI_IMAGE_START mStart;
@@ -38,6 +41,7 @@ STATIC UINT32 mLocatePathCalls;
 STATIC BOOLEAN mInstalled;
 STATIC BOOLEAN mLogging;
 STATIC BOOLEAN mReadySeen;
+STATIC UINT64 mWindowsMemoryMap[2048];
 STATIC EFI_GUID mReadyGuid = {
   0xd7f18d20,0x49b1,0x4e41,{0x8d,0x1a,0x91,0x46,0x6c,0x7e,0x37,0xa2}
 };
@@ -129,13 +133,64 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
   return Status;
 }
 
+STATIC UINT32 FindWindowsKernel(VOID) {
+  UINTN MapSize = sizeof(mWindowsMemoryMap);
+  UINTN MapKey, DescriptorSize, Offset;
+  UINT32 DescriptorVersion;
+
+  if (mGetMemMap == NULL ||
+      EFI_ERROR(mGetMemMap(&MapSize, (EFI_MEMORY_DESCRIPTOR *)mWindowsMemoryMap,
+                          &MapKey, &DescriptorSize, &DescriptorVersion)) ||
+      MapSize > sizeof(mWindowsMemoryMap) || DescriptorSize > MapSize ||
+      DescriptorSize < sizeof(EFI_MEMORY_DESCRIPTOR) ||
+      DescriptorSize % sizeof(UINT64) != 0)
+    return 0;
+
+  for (Offset = 0; Offset + DescriptorSize <= MapSize; Offset += DescriptorSize) {
+    CONST EFI_MEMORY_DESCRIPTOR *Entry = (CONST VOID *)((CONST UINT8 *)mWindowsMemoryMap + Offset);
+    UINT64 Base, End;
+
+    if (Entry->Type != EfiLoaderData || Entry->PhysicalStart > MAX_UINT32 ||
+        Entry->NumberOfPages > (SIZE_4GB - Entry->PhysicalStart) / EFI_PAGE_SIZE)
+      continue;
+    End = Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE;
+    for (Base = Entry->PhysicalStart; Base + J250F_WIN81_BUGCHECK_SPAN <= End; Base += EFI_PAGE_SIZE) {
+      if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((CONST VOID *)(UINTN)Base)) {
+        CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
+
+        if (BugCheck[0] == 0 && BugCheck[1] == 0 && BugCheck[2] == 0 &&
+            BugCheck[3] == 0 && BugCheck[4] == 0)
+          return (UINT32)Base;
+      }
+    }
+  }
+  return 0;
+}
+
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
   J250fPyUsbRecordEbsAttempt();
   if (Trace) {
+    volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
+    UINT32 KernelBase;
+
     J250fRamLogExitState(J250F_EXIT_ENTERED);
     mLogging = TRUE;
+    KernelBase = FindWindowsKernel();
+    if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
+      Record->Flags &= ~J250F_BREADCRUMB_WINDOWS_KERNEL;
+      Record->WindowsKernelBase = KernelBase;
+      MemoryFence();
+      if (KernelBase != 0)
+        Record->Flags |= J250F_BREADCRUMB_WINDOWS_KERNEL;
+      MemoryFence();
+    }
+    if (KernelBase != 0) {
+      HANDOFF_MESSAGE("[WINDOWS BUGCHECK] kernel found at %08x\r\n", KernelBase);
+    } else {
+      HANDOFF_MESSAGE("[WINDOWS BUGCHECK] matching mapped kernel was not found\r\n");
+    }
     /* The existing logger flush uses no pool/page allocation. Never log after
        successful EBS; its callback restores these hooks before OS ownership. */
     HANDOFF_MESSAGE("[WP81 HANDOFF] ExitBootServices ENTER image=%p key=%u\r\n",

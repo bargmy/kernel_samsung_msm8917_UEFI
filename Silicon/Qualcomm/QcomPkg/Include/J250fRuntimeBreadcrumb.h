@@ -4,12 +4,15 @@
 
 #include <Uefi.h>
 
+#ifndef J250F_BREADCRUMB_BASE
 #define J250F_BREADCRUMB_BASE 0xA7FFF000u
+#endif
 #define J250F_BREADCRUMB_MAGIC SIGNATURE_32('J', 'R', 'B', '1')
 #define J250F_BREADCRUMB_VIRTUAL_MAP BIT0
 #define J250F_BREADCRUMB_RESET BIT1
 #define J250F_BREADCRUMB_RESET_PTR_CONVERTED BIT2
 #define J250F_BREADCRUMB_CPU_EXCEPTION BIT3
+#define J250F_BREADCRUMB_WINDOWS_KERNEL BIT4
 
 enum {
   J250fVirtualMapNotStarted,
@@ -36,6 +39,7 @@ typedef struct {
   UINT32 ExceptionDfar;
   UINT32 ExceptionIfsr;
   UINT32 ExceptionIfar;
+  UINT32 WindowsKernelBase;
 } J250F_RUNTIME_BREADCRUMB;
 
 #endif
