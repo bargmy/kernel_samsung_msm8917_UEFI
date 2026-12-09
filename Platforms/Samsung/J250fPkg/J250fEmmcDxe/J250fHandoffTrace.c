@@ -42,6 +42,7 @@ STATIC EFI_GUID mPyUsbPollGuid = {
 typedef VOID (EFIAPI *PYUSB_POLL_FN)(VOID);
 STATIC PYUSB_POLL_FN mPyUsbPoll = NULL;
 extern VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID);
+extern VOID EFIAPI J250fIsoResetReadTrace(VOID);
 
 STATIC VOID PollUsbSafe(VOID) {
   if (mPyUsbPoll == NULL) {
@@ -96,6 +97,7 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
     EFI_LOADED_IMAGE_PROTOCOL *Info = NULL;
     EFI_STATUS InfoStatus;
     mLogging = TRUE;
+    J250fIsoResetReadTrace();
     InfoStatus = gBS->HandleProtocol(Image, &gEfiLoadedImageProtocolGuid, (VOID **)&Info);
     HANDOFF_MESSAGE("[WP81 HANDOFF] StartImage ENTER image=%p info=%r base=%p size=%Lu\r\n",
                     Image, InfoStatus, Info ? Info->ImageBase : NULL,

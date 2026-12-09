@@ -21,11 +21,14 @@ VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID) {}
 STATIC EFI_LOADED_IMAGE_PROTOCOL Info;
 STATIC EFI_TPL CurrentTpl;
 STATIC UINTN Loads,Starts,Exits,Resets,Messages,CrcCalls,FailCrc;
+STATIC UINTN ReadTraceResets;
 STATIC BOOLEAN Ready,Recurse,StartExits;
 STATIC BOOLEAN InReset;
 STATIC EFI_STATUS LoadResult,StartResult,ExitResult;
 STATIC EFI_HANDLE Handle=(EFI_HANDLE)(UINTN)0x1234;
 STATIC CHAR8 LastMessage[256];
+
+VOID EFIAPI J250fIsoResetReadTrace(VOID) { ++ReadTraceResets; }
 
 UINTN EFIAPI AsciiSPrint(CHAR8 *Out,UINTN Size,CONST CHAR8 *Format,...) {
   UINTN N=strlen(Format); if(N>=Size) N=Size-1; memcpy(Out,Format,N); Out[N]=0; return N;
@@ -78,6 +81,7 @@ STATIC VOID Fixture(VOID) {
   Info.ImageBase=(VOID *)(UINTN)0x10000000; Info.ImageSize=0xbe000;
   mInstalled=mLogging=FALSE; CurrentTpl=TPL_APPLICATION;
   Loads=Starts=Exits=Resets=Messages=CrcCalls=FailCrc=0;
+  ReadTraceResets=0;
   Ready=TRUE; Recurse=StartExits=FALSE; LoadResult=StartResult=EFI_ACCESS_DENIED; ExitResult=EFI_INVALID_PARAMETER;
   InReset=FALSE;
 }
@@ -86,7 +90,7 @@ int main(void) {
   Fixture(); CHECK(J250fHandoffTraceInstall()==EFI_SUCCESS); CHECK(CrcCalls==2 && CurrentTpl==TPL_APPLICATION);
   CHECK(J250fHandoffTraceInstall()==EFI_ALREADY_STARTED);
   CHECK(gBS->LoadImage(TRUE,NULL,NULL,NULL,0,&Image)==EFI_ACCESS_DENIED && Loads==1 && Messages==2);
-  CHECK(gBS->StartImage(Handle,&Bytes,&Data)==EFI_ACCESS_DENIED && Starts==1);
+  CHECK(gBS->StartImage(Handle,&Bytes,&Data)==EFI_ACCESS_DENIED && Starts==1 && ReadTraceResets==1);
   CHECK(strstr(LastMessage,"StartImage RETURN")!=NULL);
   mMemMapCalls=1;
   { VOID *Marker=NULL;
