@@ -223,6 +223,24 @@ UsbUlpiWrite (
   return FALSE;
 }
 
+STATIC BOOLEAN
+Sm5703ChgModifyReg (
+  IN  UINT8  Reg,
+  IN  UINT8  Mask,
+  IN  UINT8  Value,
+  OUT UINT8  *Readback
+  )
+{
+  UINT8 Orig = 0;
+  if (!GpioI2cReadReg (18, 19, 0x49, Reg, &Orig)) {
+    return FALSE;
+  }
+  if (!GpioI2cWriteReg (18, 19, 0x49, Reg, (UINT8)((Orig & ~Mask) | (Value & Mask)))) {
+    return FALSE;
+  }
+  return GpioI2cReadReg (18, 19, 0x49, Reg, Readback);
+}
+
 STATIC VOID
 J250fEnableUsbHostHardware (
   VOID
@@ -230,34 +248,23 @@ J250fEnableUsbHostHardware (
 {
   UINT8   RegVal = 0;
   UINT8   CtrlVal = 0;
-  UINT8   ChgOrig = 0;
-  UINT8   VerifyCntl = 0;
-  BOOLEAN MuicOk, CtrlRd, CtrlWr = FALSE, ChgRd, ChgWr;
+  UINT8   Q3Val = 0, OtgCurVal = 0, Fled6Val = 0, CntlVal = 0;
+  BOOLEAN MuicOk, CtrlRd, CtrlWr = FALSE;
+  BOOLEAN Q3Ok, OtgCurOk, Fled6Ok, CntlOk;
 
-  /* SM5703 MUIC (0x25 on GPIO16/17): route D+/D- to USB, Vbus to VBout (0x27) and close manual switch */
-  MuicOk = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x27);
+  /* SM5703 MUIC (0x25 on GPIO16/17): COM_USB_AP (0x25: D+/D- to USB, Vbus to Charger) and close manual switch */
+  MuicOk = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x25);
   CtrlRd = GpioI2cReadReg (16, 17, 0x25, 0x02, &RegVal);
   if (CtrlRd) {
     CtrlVal = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
     CtrlWr = GpioI2cWriteReg (16, 17, 0x25, 0x02, CtrlVal);
   }
 
-  /* SM5703 Charger (0x49 on GPIO18/19): set 5.0V boost (FLEDCNTL6[3:0]=0x0A) and OTG mode (CNTL[2:0]=0x07) */
-  RegVal = 0;
-  if (GpioI2cReadReg (18, 19, 0x49, 0x19, &RegVal)) {
-    GpioI2cWriteReg (18, 19, 0x49, 0x19, (UINT8)((RegVal & ~0x0FU) | 0x0AU));
-  } else {
-    GpioI2cWriteReg (18, 19, 0x49, 0x19, 0x0AU);
-  }
-  ChgRd = GpioI2cReadReg (18, 19, 0x49, 0x0C, &ChgOrig);
-  if (!ChgRd) {
-    ChgOrig = 0x55;
-  }
-  {
-    UINT8 NewVal = (UINT8)((ChgOrig & ~0x07U) | 0x07U);
-    ChgWr = GpioI2cWriteReg (18, 19, 0x49, 0x0C, NewVal);
-  }
-  GpioI2cReadReg (18, 19, 0x49, 0x0C, &VerifyCntl);
+  /* SM5703 Charger (0x49 on GPIO18/19): 1x boost Q3 limit, 900mA OTG limit, 5.0V boost, USB OTG mode */
+  Q3Ok     = Sm5703ChgModifyReg (0x66, 0x80U, 0x80U, &Q3Val);
+  OtgCurOk = Sm5703ChgModifyReg (0x60, 0x03U, 0x02U, &OtgCurVal);
+  Fled6Ok  = Sm5703ChgModifyReg (0x19, 0x0FU, 0x0AU, &Fled6Val);
+  CntlOk   = Sm5703ChgModifyReg (0x0C, 0x07U, 0x07U, &CntlVal);
 
   /* ChipIdea EHCI host init (0x078DB000) */
   MmioOr32 (J250F_USB_BASE + 0x140U, 2U);
@@ -279,8 +286,9 @@ J250fEnableUsbHostHardware (
 
   DEBUG ((
     DEBUG_WARN,
-    "[USB] M=%d C=%d/%d(%02x) CHG_R=%d(%02x) CHG_W=%d->%02x MODE=%x PORTSC=%x\n",
-    MuicOk, CtrlRd, CtrlWr, CtrlVal, ChgRd, ChgOrig, ChgWr, VerifyCntl,
+    "[USB] M=%d C=%d/%d(%02x) Q3=%d(%02x) OTG=%d(%02x) V=%d(%02x) CNTL=%d(%02x) MODE=%x PORTSC=%x\n",
+    MuicOk, CtrlRd, CtrlWr, CtrlVal,
+    Q3Ok, Q3Val, OtgCurOk, OtgCurVal, Fled6Ok, Fled6Val, CntlOk, CntlVal,
     MmioRead32 (J250F_USB_BASE + 0x1A8U), MmioRead32 (J250F_USB_BASE + 0x184U)
     ));
 }
