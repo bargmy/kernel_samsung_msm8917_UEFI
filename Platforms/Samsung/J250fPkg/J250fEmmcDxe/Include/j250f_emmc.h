@@ -113,7 +113,7 @@ typedef struct j250f_emmc {
     uint8_t rails_on;
     uint8_t pins_active;
     uint8_t writes_enabled;
-    uint8_t reserved;
+    uint8_t multi_read;
 } j250f_emmc;
 
 /* Single-threaded operations; external caller serializes access. */
@@ -122,6 +122,7 @@ int j250f_init_card(j250f_emmc *h);
 int j250f_identify_card(j250f_emmc *h);
 int j250f_read_blocks(j250f_emmc *h, uint32_t sector, uint32_t count, void *buf);
 int j250f_enable_xo_transfer_clock(j250f_emmc *h);
+int j250f_enable_multi_read(j250f_emmc *h);
 /* Private platform log primitive; does not enable public BlockIo writes. */
 int j250f_log_write_sector(j250f_emmc *h, uint32_t sector, const void *buffer);
 /* Explicitly opt in to writing: zero by default to prevent accidents. */

@@ -105,7 +105,8 @@ STATIC EFI_STATUS EFIAPI IsoReadBlocks(
       SerialPortWrite((UINT8 *)Msg, Len);
     }
   } while (Done < BufferSize);
-  if (Trace || (mIsoMounted && EFI_ERROR(Status))) {
+  if (Trace || (mIsoMounted &&
+      (EFI_ERROR(Status) || BufferSize > ISO_TRACE_INTERVAL_BYTES))) {
     CHAR8 Msg[112];
     UINT64 ElapsedUs = GetTimeInNanoSecond(GetPerformanceCounter() - ReadStart) / 1000;
     UINTN Len = AsciiSPrint(Msg, sizeof(Msg), "[ISO] Read RETURN LBA=%Lu us=%Lu status=%r\r\n",

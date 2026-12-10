@@ -29,8 +29,8 @@ enum {
     CLOCK_INT_EN=1, CLOCK_INT_STABLE=2, CLOCK_CARD_EN=4,
     RESET_ALL=1, RESET_CMD=2, RESET_DAT=4,
     RSP_NONE=0, RSP_136=1, RSP_48=2, RSP_48_BUSY=3,
-    CMD_CRC=8, CMD_INDEX=16, CMD_DATA=32,
-    TRANS_BLOCKCNT=2, TRANS_READ=16,
+    CMD_CRC=8, CMD_INDEX=16, CMD_DATA=32, CMD_ABORT=0xC0,
+    TRANS_BLOCKCNT=2, TRANS_READ=16, TRANS_MULTI=32,
     VENDOR_PAD_SWITCH_EN=(1u<<15), VENDOR_PAD_SWITCH=(1u<<16),
     VENDOR_MCLK_DEFAULT=(2u<<8), VENDOR_MCLK_MASK=(3u<<8)
 };
@@ -264,8 +264,10 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
     int rc;
     h->last_command=(uint8_t)cmd;
     if (!h->host_ready) return J250F_E_NOT_READY;
-    if (data_len && (!buffer || data_len!=512)) return J250F_E_ARGUMENT;
-    if (data_len || response==RSP_48_BUSY || !h->card_ready) mask|=DATA_INHIBIT;
+    if (data_len && (!buffer || data_len%512 ||
+        data_len/512>UINT16_MAX || (data_len!=512 && cmd!=18))) return J250F_E_ARGUMENT;
+    if (cmd!=12 && (data_len || response==RSP_48_BUSY || !h->card_ready))
+        mask|=DATA_INHIBIT;
     rc=poll_mask(h,J250F_REGION_HC,HC_PRESENT,mask,0,1000000);
     if (rc) return rc;
     /* A reset/feedback-clock path may have cleared the Qualcomm MCLK mux.
@@ -286,8 +288,9 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
     w32(h,J250F_REGION_HC,HC_INTERRUPT,INT_ALL);
     if (data_len) {
         w16(h,J250F_REGION_HC,HC_BLOCK_SIZE,512);
-        w16(h,J250F_REGION_HC,HC_BLOCK_COUNT,1);
+        w16(h,J250F_REGION_HC,HC_BLOCK_COUNT,(uint16_t)(data_len/512));
         mode=TRANS_BLOCKCNT | (write_data?0:TRANS_READ);
+        if (cmd==18) mode|=TRANS_MULTI;
         w16(h,J250F_REGION_HC,HC_TRANSFER_MODE,mode);
     }
     w32(h,J250F_REGION_HC,HC_ARGUMENT,arg);
@@ -299,6 +302,7 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
         if (response==RSP_136) command_bits|=CMD_CRC;
     }
     if (data_len) command_bits|=CMD_DATA;
+    if (cmd==12) command_bits|=CMD_ABORT;
     w16(h,J250F_REGION_HC,HC_COMMAND,(uint16_t)((cmd<<8)|command_bits));
     sync_io(h);
     /* Wait for command response, or any error, without assuming IRQ wire. */
@@ -366,7 +370,10 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
             if(intr&INT_ERROR_MASK) break;
             if ((st&(write_data?SPACE_AVAILABLE:DATA_AVAILABLE)) ||
                 (intr&(write_data?INT_WRITE_READY:INT_READ_READY))) {
-                for (;done<data_len;done+=4) {
+                uint32_t block_end=done+512;
+                w32(h,J250F_REGION_HC,HC_INTERRUPT,
+                    write_data?INT_WRITE_READY:INT_READ_READY);
+                for (;done<block_end;done+=4) {
                     uint32_t v;
                     unsigned j;
                     if (write_data) {
@@ -378,10 +385,11 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
                         for(j=0;j<4;j++) buffer[done+j]=(uint8_t)(v>>(j*8));
                     }
                 }
+                elapsed=0;
             } else {pause_us(h,10);elapsed+=10;}
         }
         w32(h,J250F_REGION_HC,HC_INTERRUPT,INT_READ_READY|INT_WRITE_READY);
-        if (intr&INT_ERROR_MASK || done!=512) {
+        if (intr&INT_ERROR_MASK || done!=data_len) {
             h->last_interrupt=intr;
             (void)reset(h,RESET_CMD|RESET_DAT);
             return (intr&INT_ERROR_MASK)?J250F_E_IO:J250F_E_TIMEOUT;
@@ -540,6 +548,22 @@ int j250f_read_blocks(j250f_emmc *h,uint32_t sector,uint32_t count,void *buf)
     if(!h->card_ready) return J250F_E_NOT_READY;
     if(sector>h->capacity_sectors || count>h->capacity_sectors-sector) return J250F_E_RANGE;
     if(count>UINT32_MAX/512u) return J250F_E_RANGE;
+    if (h->multi_read && count>1 && count<=UINT16_MAX) {
+        /* Bound CMD18 on both the card (CMD23) and the host (block count). */
+        rc=short_cmd(h,23,count,RSP_48,&rsp);
+        if (rc==J250F_OK) {
+            rc=command(h,18,sector,RSP_48,buf,0,(size_t)count*512,&rsp);
+            if (rc==J250F_OK) return J250F_OK;
+            (void)short_cmd(h,12,0,RSP_48_BUSY,&rsp);
+        }
+        h->multi_read=0;
+        /* Retry with CMD17 only once the card confirms it is back in TRAN. */
+        if (short_cmd(h,13,h->rca<<16,RSP_48,&rsp) ||
+            (rsp & 0x1F00u)!=0x0900u) {
+            h->card_ready=0;
+            return rc;
+        }
+    }
     for(i=0;i<count;i++) {
         rc=command(h,17,sector+i,RSP_48,(uint8_t *)buf+(size_t)i*512u,0,512,&rsp);
         if(rc) return rc;
@@ -554,6 +578,24 @@ static int same_sector_data(const uint8_t *reference,const uint8_t *sample,size_
     for (i=0;i<size;++i)
         if (sample[i]!=reference[i]) return 0;
     return 1;
+}
+
+int j250f_enable_multi_read(j250f_emmc *h)
+{
+    uint8_t reference[2*J250F_BLOCK_SIZE], sample[sizeof(reference)];
+    int rc;
+
+    if (!h) return J250F_E_ARGUMENT;
+    h->multi_read=0;
+    rc=j250f_read_blocks(h,0,2,reference);
+    if (rc) return rc;
+    h->multi_read=1;
+    rc=j250f_read_blocks(h,0,2,sample);
+    if (rc) return rc;
+    if (!same_sector_data(reference,sample,sizeof(sample))) {
+        h->multi_read=0;
+    }
+    return J250F_OK;
 }
 
 static int mmc_switch(j250f_emmc *h,uint8_t index,uint8_t value)

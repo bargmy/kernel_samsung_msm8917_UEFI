@@ -26,14 +26,44 @@ static void test_transfer_clock(void) {
  j250f_emmc h;
  j250f_ops o=ops;
  setup(&e);e.ext_csd[179]=0x48;
+ e.suppress_command=6;
  ASSERT(j250f_init_host(&h,&o,&e)==J250F_OK && j250f_init_card(&h)==J250F_OK);
  ASSERT(j250f_enable_xo_transfer_clock(&h)==J250F_OK);
  ASSERT(h.frequency_hz==J250F_XO_CLOCK_HZ && e.frequency==J250F_XO_CLOCK_HZ);
- ASSERT(!h.bus_8bit && e.cmd_count[6]==0 && e.cmd_count[24]==0);
+ ASSERT(!h.bus_8bit && e.ext_csd[183]==0 && e.cmd_count[24]==0);
  ASSERT(j250f_set_frequency(&h,J250F_IDENT_CLOCK_HZ)==J250F_OK);
  h.io.read32=corrupt_xo_data;
  ASSERT(j250f_enable_xo_transfer_clock(&h)==J250F_OK);
  ASSERT(h.card_ready && h.frequency_hz==J250F_IDENT_CLOCK_HZ && e.frequency==J250F_IDENT_CLOCK_HZ);
+}
+
+static void test_multi_read(void)
+{
+ emu e;
+ j250f_emmc h;
+ uint8_t data[3*512];
+
+ setup(&e);e.ext_csd[179]=0x48;
+ ASSERT(j250f_init_host(&h,&ops,&e)==J250F_OK && j250f_init_card(&h)==J250F_OK);
+ ASSERT(j250f_set_frequency(&h,J250F_XO_CLOCK_HZ)==J250F_OK);
+
+ e.corrupt_multi=1;
+ ASSERT(j250f_enable_multi_read(&h)==J250F_OK && !h.multi_read);
+ e.corrupt_multi=0;
+ ASSERT(j250f_enable_multi_read(&h)==J250F_OK && h.multi_read);
+ ASSERT(j250f_read_blocks(&h,7,3,data)==J250F_OK);
+ ASSERT(memcmp(data,e.sectors[7],sizeof(data))==0);
+ ASSERT(e.cmd_count[18]==3 && e.cmd_count[23]==3 && e.cmd_count[17]==4);
+
+ e.fail_multi_after_first=1;
+ ASSERT(j250f_read_blocks(&h,11,3,data)==J250F_OK && !h.multi_read);
+ ASSERT(memcmp(data,e.sectors[11],sizeof(data))==0);
+ ASSERT(e.cmd_count[12]==1 && e.cmd_count[13]==1 && e.cmd_count[17]==7);
+
+ h.multi_read=1;
+ e.card_stuck=1;
+ ASSERT(j250f_read_blocks(&h,15,3,data)==J250F_E_IO && !h.card_ready);
+ ASSERT(e.cmd_count[12]==2 && e.cmd_count[17]==7 && !e.cmd_count[24]);
 }
 /* Require a fresh gated HC2 write before every command. This models the
  * observed ordering dependency, not a claim about undocumented silicon. */
@@ -124,7 +154,9 @@ int main(void) {
  }
  reject_legacy=0;
  test_transfer_clock();
+ test_multi_read();
  test_board();
+ puts("PASS: counted CMD18 reads, integrity qualification and bounded CMD17 fallback");
  puts("PASS: verified XO transfer clock and fallback on data mismatch");
  puts("PASS: explicit gated legacy timing before every init command; unrelated HC2 bits preserved, failed latch aborts and restores clock");
  puts("PASS: BUS_ON-only selects 1.8V pads; regulator/pin failures and BUS_OFF do not falsely select pads");

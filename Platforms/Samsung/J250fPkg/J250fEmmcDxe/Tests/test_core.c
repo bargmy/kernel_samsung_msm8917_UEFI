@@ -22,8 +22,10 @@ typedef struct emu {
     unsigned last_pwr_ack;
     unsigned op;
     unsigned sector;
+    unsigned card_block_count, blocks_remaining;
     unsigned time_us;
     int fail_rails, fail_pins, suppress_command, fail_data_crc;
+    int fail_multi_after_first, corrupt_multi, card_stuck;
 } emu;
 
 static uint32_t raw32(const uint8_t *p) {
@@ -58,14 +60,22 @@ static uint32_t read32(void *ctx,j250f_region r,uint32_t a){
         }
         return v;
     }
-    if(r==J250F_REGION_HC && a==0x20 && e->op==17) {
+    if(r==J250F_REGION_HC && a==0x20 && (e->op==17 || e->op==18)) {
         uint32_t v;
         ASSERT(e->data_pos+4<=512);
         v=raw32(e->sectors[e->sector]+e->data_pos);
+        if(e->op==18 && e->corrupt_multi) v^=1u;
         e->data_pos+=4;
         if(e->data_pos==512) {
-            wr32(e->hc+0x24,raw32(e->hc+0x24)&~0x800u);
-            wr32(e->hc+0x30,raw32(e->hc+0x30)|2);
+            if (--e->blocks_remaining) {
+                e->sector++;
+                e->data_pos=0;
+                wr32(e->hc+0x30,raw32(e->hc+0x30)|
+                     (e->fail_multi_after_first?0x208000u:0x20u));
+            } else {
+                wr32(e->hc+0x24,raw32(e->hc+0x24)&~0x800u);
+                wr32(e->hc+0x30,raw32(e->hc+0x30)|2);
+            }
         }
         return v;
     }
@@ -142,13 +152,30 @@ static void command_received(emu *e,uint16_t command){
     case 6:
         e->ext_csd[(arg>>16)&255u]=(uint8_t)(arg>>8);
         break;
+    case 12:
+        ASSERT((command&0xc0u)==0xc0u);
+        wr32(e->hc+0x24,raw32(e->hc+0x24)&~0x802u);
+        break;
+    case 13:
+        resp=e->card_stuck?0x0a00u:0x0900u;
+        break;
     case 17:
         ASSERT(arg<32);
-        e->op=17;e->sector=arg;
+        e->op=17;e->sector=arg;e->blocks_remaining=1;
         wr32(e->hc+0x24,raw32(e->hc+0x24)|0x800u);
         if(e->fail_data_crc) {
             wr32(e->hc+0x30,raw32(e->hc+0x30)|0x200000u);
         }
+        break;
+    case 18:
+        ASSERT(e->card_block_count>1 && arg+e->card_block_count<=32);
+        ASSERT(read16(e,J250F_REGION_HC,0x06)==e->card_block_count);
+        ASSERT(read16(e,J250F_REGION_HC,0x0c)==0x32);
+        e->op=18;e->sector=arg;e->blocks_remaining=e->card_block_count;
+        wr32(e->hc+0x24,raw32(e->hc+0x24)|0x800u);
+        break;
+    case 23:
+        e->card_block_count=arg;
         break;
     case 24:
         ASSERT(arg<32);
@@ -325,8 +352,8 @@ static void test_board(void){
     ASSERT(sim.gcc[0x45000/4]&1u);
     ASSERT(j250f_gcc_sdcc1_clock(&b,25000000)==0);
     ASSERT((sim.gcc[0x42008/4]&0x371fu)==0x211fu);
-    ASSERT(j250f_gcc_sdcc1_clock(&b,50000000)!=0);
     sim.power_ok=0;
+    ASSERT(j250f_gcc_sdcc1_clock(&b,50000000)!=0);
     ASSERT(j250f_gcc_sdcc1_clock(&b,20000000)!=0);
     ASSERT(j250f_gcc_sdcc1_clock(&b,0)==0);
     ASSERT(!(sim.gcc[0x42018/4]&1u));

@@ -18,6 +18,7 @@
 #include <Library/SerialPortLib.h>
 #include <Library/PrintLib.h>
 #include <Library/FrameBufferSerialPortLib.h>
+#include <J250fRamLog.h>
 #include "J250fLkPlatform.h"
 #include "J250fEmmcDebug.h"
 #include "j250f_emmc.h"
@@ -114,9 +115,17 @@ STATIC EFI_STATUS EFIAPI ReadMmc (VOID *Device, EFI_LBA Lba,
     return EFI_INVALID_PARAMETER;
   while (Count) {
     UINT32 Chunk=(Count>128u)?128u:(UINT32)Count;
+    BOOLEAN MultiRead=mHost.multi_read!=0;
     int Result=j250f_read_blocks(&mHost,(UINT32)Lba,Chunk,Dst);
-    if (Result!=J250F_OK && mHost.frequency_hz==J250F_XO_CLOCK_HZ) {
+    if (MultiRead && !mHost.multi_read) {
+      CHAR8 Text[96];
+      UINTN Len=AsciiSPrint(Text,sizeof(Text),
+        "J250F eMMC: CMD18 disabled at LBA %Lu, read status %d\r\n",(UINT64)Lba,Result);
+      J250fRamLogWrite(Text,Len);
+    }
+    if (Result!=J250F_OK && mHost.card_ready && mHost.frequency_hz==J250F_XO_CLOCK_HZ) {
       DEBUG((DEBUG_WARN,"J250F eMMC: retrying read at 400 kHz after transfer error %d\n",Result));
+      mHost.multi_read=0;
       Result=j250f_set_frequency(&mHost,J250F_IDENT_CLOCK_HZ);
       if (Result==J250F_OK) {
         Result=j250f_read_blocks(&mHost,(UINT32)Lba,Chunk,Dst);
@@ -137,6 +146,7 @@ STATIC EFI_STATUS EFIAPI ReadMmc (VOID *Device, EFI_LBA Lba,
 EFI_STATUS EFIAPI J250fLkBoardOpen(OUT J250F_LK_DISK *Disk) {
   EFI_STATUS Status;
   UINT8 Sector0[J250F_BLOCK_SIZE];
+  BOOLEAN WideBus;
   int Result;
   if (Disk==NULL) return EFI_INVALID_PARAMETER;
   ZeroMem(Disk,sizeof(*Disk));
@@ -214,11 +224,19 @@ EFI_STATUS EFIAPI J250fLkBoardOpen(OUT J250F_LK_DISK *Disk) {
     DEBUG((DEBUG_ERROR,"J250F eMMC: transfer clock verification failed: %d\n",Result));
     return Result==J250F_E_TIMEOUT?EFI_TIMEOUT:EFI_DEVICE_ERROR;
   }
+  WideBus=(MmioRead8((UINTN)J250F_HC_PHYS+0x28u)&0x20u)!=0;
+  if (WideBus && mHost.frequency_hz==J250F_XO_CLOCK_HZ) {
+    Result=j250f_enable_multi_read(&mHost);
+    if (Result!=J250F_OK)
+      return Result==J250F_E_TIMEOUT?EFI_TIMEOUT:EFI_DEVICE_ERROR;
+  }
   {
     CHAR8 Text[96];
     UINTN Len=AsciiSPrint(Text,sizeof(Text),
-      "J250F eMMC: verified one-bit transfer clock %u Hz\r\n",mHost.frequency_hz);
+      "J250F eMMC: %u-bit %u Hz, %a reads\r\n",
+      WideBus?8u:1u,mHost.frequency_hz,mHost.multi_read?"CMD18":"CMD17");
     SerialPortWrite((UINT8*)Text,Len);
+    J250fRamLogWrite(Text,Len);
   }
   Disk->Device=&mHost;
   Disk->NumberOfBlocks=mHost.capacity_sectors;
