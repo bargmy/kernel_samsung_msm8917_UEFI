@@ -14,6 +14,7 @@
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include "J250fEmmcAml.h"
+#include "J250fTouchAml.h"
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
 #include <Library/CacheMaintenanceLib.h>
@@ -462,6 +463,9 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mEmmcSsdt, sizeof(mEmmcSsdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] eMMC SSDT install: %r\n", Status));
+
+  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mTouchSsdt, sizeof(mTouchSsdt), &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] Touch SSDT install: %r\n", Status));
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
   *(volatile UINT32 *)(UINTN)J250F_INPUT_MAILBOX = 0;
