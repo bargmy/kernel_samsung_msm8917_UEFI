@@ -373,6 +373,11 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
     }
     if (response==RSP_48 || response==RSP_48_BUSY) {
         h->last_r1=r32(h,J250F_REGION_HC,HC_RESPONSE);
+        if ((cmd==24 || cmd==13) && (h->last_r1 & (UINT32_C(1) << 26))) {
+            w32(h,J250F_REGION_HC,HC_INTERRUPT,INT_COMMAND);
+            if (data_len) (void)reset(h,RESET_DAT);
+            return J250F_E_READ_ONLY;
+        }
         if (cmd!=1 && (h->last_r1 & (UINT32_C(0xFDFFA080) | (UINT32_C(1) << 25))))
             return J250F_E_PROTOCOL;
     }

@@ -11,7 +11,7 @@ static uint32_t regs[64];
 static uint8_t card[128u*512u];
 static unsigned command_count, cmd24_count, cmd13_count, cmd17_count;
 static uint32_t last_arg, cmd24_arg, cmd24_mode, current_cmd, cursor;
-static int fail_cmd24, timeout_cmd24;
+static int fail_cmd24, timeout_cmd24, protect_cmd13;
 
 static uint8_t rd8(void *c,j250f_region r,uint32_t a){(void)c;(void)r;(void)a;return 0;}
 static uint16_t rd16(void *c,j250f_region r,uint32_t a){(void)c;(void)r;return (uint16_t)regs[a/4];}
@@ -44,6 +44,7 @@ static void wr16(void*c,j250f_region r,uint32_t a,uint16_t v)
         regs[INTERRUPT/4]=timeout_cmd24 && current_cmd==24 ? 0 :
             fail_cmd24 && current_cmd==24 ? 0x10000 : 1;
         regs[RESPONSE/4]=current_cmd==13 ? ((1u<<8)|(4u<<9)) : 0;
+        if(current_cmd==13 && protect_cmd13) regs[RESPONSE/4] |= 1u<<26;
     }
 }
 static void wr32(void*c,j250f_region r,uint32_t a,uint32_t v)
@@ -76,6 +77,9 @@ int main(void)
     fail_cmd24=1;before=cmd24_count;
     assert(j250f_log_write_sector(&h,8,input)==J250F_E_IO && cmd24_count==before+1);
     assert(cmd13_count==1); /* failed write was not retried or followed */
+    fail_cmd24=0;protect_cmd13=1;
+    assert(j250f_log_write_sector(&h,13,input)==J250F_E_READ_ONLY);
+    assert(cmd24_count==before+2 && cmd13_count==2 && cmd17_count==1);
     puts("PASS: CMD24 PIO write, CMD13 readiness, readback and bounds/failure cases");
     return 0;
 }

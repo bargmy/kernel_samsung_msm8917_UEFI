@@ -155,34 +155,18 @@ EFI_STATUS EFIAPI J250fLogBoardWrite(EFI_LBA Lba, CONST VOID *Buffer) {
     return EFI_UNSUPPORTED;
   Result = j250f_log_write_sector(&mHost, (UINT32)Lba, Buffer);
   return Result == J250F_OK ? EFI_SUCCESS :
+         Result == J250F_E_READ_ONLY ? EFI_WRITE_PROTECTED :
          Result == J250F_E_TIMEOUT ? EFI_TIMEOUT : EFI_DEVICE_ERROR;
 }
 
 EFI_STATUS EFIAPI J250fGptBoardWrite(EFI_LBA Lba, CONST VOID *Buffer) {
-  UINT32 Speed = mHost.frequency_hz;
-  EFI_STATUS Status;
-  int Result;
-  CHAR8 Text[160];
-  UINTN Len;
-
-  if (!mHost.card_ready || (mHost.io.read32(mHost.context, J250F_REGION_HC, 0x24) & 3u))
-    return EFI_NOT_READY;
-  Result = j250f_set_frequency(&mHost, J250F_IDENT_CLOCK_HZ);
-  if (Result == J250F_OK) {
-    Status = J250fLogBoardWrite(Lba, Buffer);
-  } else {
-    Status = EFI_DEVICE_ERROR;
-  }
-  Len = AsciiSPrint(Text, sizeof(Text),
-    "[GPT] write LBA %Lu: %r (clock rc=%d CMD%u IRQ=%08x R1=%08x)\r\n",
-    (UINT64)Lba, Status, Result, (UINT32)mHost.last_command,
+  EFI_STATUS Status = J250fLogBoardWrite(Lba, Buffer);
+  CHAR8 Text[128];
+  UINTN Len = AsciiSPrint(Text, sizeof(Text),
+    "[GPT] write LBA %Lu: %r (CMD%u IRQ=%08x R1=%08x)\r\n",
+    (UINT64)Lba, Status, (UINT32)mHost.last_command,
     mHost.last_interrupt, mHost.last_r1);
   J250fRamLogWrite(Text, Len);
-  Result = j250f_set_frequency(&mHost, Speed);
-  if (Result != J250F_OK) {
-    mHost.card_ready = 0;
-    if (!EFI_ERROR(Status)) Status = EFI_DEVICE_ERROR;
-  }
   return Status;
 }
 
