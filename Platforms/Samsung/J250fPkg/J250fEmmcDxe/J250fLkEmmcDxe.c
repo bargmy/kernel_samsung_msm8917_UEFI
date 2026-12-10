@@ -166,6 +166,107 @@ static EFI_STATUS EFIAPI LkFlush (IN EFI_BLOCK_IO_PROTOCOL *This) {
 }
 
 STATIC EFI_STATUS
+J250fPatchWindowsGpt(VOID) {
+  STATIC CONST UINT8 EspGuid[16] = {
+    0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
+    0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B
+  };
+  STATIC CONST UINT8 MsDataGuid[16] = {
+    0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+    0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7
+  };
+  UINT8 *Buf;
+  UINT8 *Hdr;
+  UINT8 *Ents;
+  UINT8 BakHdr[512];
+  UINT32 HdrSize, HdrCrc, NumEnts, EntSize, EntCrc, CalcCrc;
+  UINT64 EntStartLba, BakLba, BakEntLba;
+  EFI_STATUS Status;
+
+  Buf = AllocatePool(33 * 512);
+  if (Buf == NULL) return EFI_OUT_OF_RESOURCES;
+
+  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, 1, 33, Buf);
+  if (EFI_ERROR(Status)) goto Done;
+
+  Hdr = Buf;
+  Ents = Buf + 512;
+  if (ReadUnaligned64((CONST UINT64 *)Hdr) != 0x5452415020494645ULL) {
+    Status = EFI_VOLUME_CORRUPTED;
+    goto Done;
+  }
+  HdrSize = ReadUnaligned32((CONST UINT32 *)(Hdr + 12));
+  HdrCrc = ReadUnaligned32((CONST UINT32 *)(Hdr + 16));
+  BakLba = ReadUnaligned64((CONST UINT64 *)(Hdr + 32));
+  EntStartLba = ReadUnaligned64((CONST UINT64 *)(Hdr + 72));
+  NumEnts = ReadUnaligned32((CONST UINT32 *)(Hdr + 80));
+  EntSize = ReadUnaligned32((CONST UINT32 *)(Hdr + 84));
+  EntCrc = ReadUnaligned32((CONST UINT32 *)(Hdr + 88));
+
+  if (HdrSize < 92 || HdrSize > 512 || EntStartLba != 2 ||
+      NumEnts < 48 || NumEnts > 128 || EntSize != 128 ||
+      BakLba >= mDisk.Lk.NumberOfBlocks) {
+    Status = EFI_UNSUPPORTED;
+    goto Done;
+  }
+
+  WriteUnaligned32((UINT32 *)(Hdr + 16), 0);
+  Status = gBS->CalculateCrc32(Hdr, HdrSize, &CalcCrc);
+  if (EFI_ERROR(Status) || CalcCrc != HdrCrc) {
+    Status = EFI_CRC_ERROR;
+    goto Done;
+  }
+  Status = gBS->CalculateCrc32(Ents, NumEnts * EntSize, &CalcCrc);
+  if (EFI_ERROR(Status) || CalcCrc != EntCrc) {
+    Status = EFI_CRC_ERROR;
+    goto Done;
+  }
+
+  if (CompareMem(Ents + 45 * 128, EspGuid, 16) == 0 &&
+      CompareMem(Ents + 47 * 128, MsDataGuid, 16) == 0) {
+    Status = EFI_SUCCESS;
+    goto Done;
+  }
+
+  CopyMem(Ents + 45 * 128, EspGuid, 16);
+  CopyMem(Ents + 47 * 128, MsDataGuid, 16);
+
+  Status = gBS->CalculateCrc32(Ents, NumEnts * EntSize, &EntCrc);
+  if (EFI_ERROR(Status)) goto Done;
+  WriteUnaligned32((UINT32 *)(Hdr + 88), EntCrc);
+  WriteUnaligned32((UINT32 *)(Hdr + 16), 0);
+  Status = gBS->CalculateCrc32(Hdr, HdrSize, &HdrCrc);
+  if (EFI_ERROR(Status)) goto Done;
+  WriteUnaligned32((UINT32 *)(Hdr + 16), HdrCrc);
+
+  Status = J250fLogBoardWrite(2 + 11, Ents + 11 * 512);
+  if (EFI_ERROR(Status)) goto Done;
+  Status = J250fLogBoardWrite(1, Hdr);
+  if (EFI_ERROR(Status)) goto Done;
+
+  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, BakLba, 1, BakHdr);
+  if (EFI_ERROR(Status)) goto Done;
+  if (ReadUnaligned64((CONST UINT64 *)BakHdr) == 0x5452415020494645ULL &&
+      ReadUnaligned32((CONST UINT32 *)(BakHdr + 12)) == HdrSize) {
+    BakEntLba = ReadUnaligned64((CONST UINT64 *)(BakHdr + 72));
+    if (BakEntLba + 11 < BakLba) {
+      WriteUnaligned32((UINT32 *)(BakHdr + 88), EntCrc);
+      WriteUnaligned32((UINT32 *)(BakHdr + 16), 0);
+      Status = gBS->CalculateCrc32(BakHdr, HdrSize, &HdrCrc);
+      if (!EFI_ERROR(Status)) {
+        WriteUnaligned32((UINT32 *)(BakHdr + 16), HdrCrc);
+        (VOID)J250fLogBoardWrite(BakEntLba + 11, Ents + 11 * 512);
+        (VOID)J250fLogBoardWrite(BakLba, BakHdr);
+      }
+    }
+  }
+
+Done:
+  FreePool(Buf);
+  return Status;
+}
+
+STATIC EFI_STATUS
 InstallDisk(VOID) {
   EFI_STATUS Status;
   if (mPublished) return EFI_SUCCESS;
@@ -355,6 +456,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     SerialPortWrite((UINT8*)Text,Len);
   }
   Status=InstallDisk();
+  if (!EFI_ERROR(Status) && mPublished) {
+    EFI_STATUS GptStatus = J250fPatchWindowsGpt();
+    Len = AsciiSPrint(Text, sizeof(Text),
+      "[GPT] p46(EFI)+p48(BasicData): %r\r\n", GptStatus);
+    SerialPortWrite((UINT8 *)Text, Len);
+    J250fRamLogWrite(Text, Len);
+  }
   /* DiskIo, GPT PartitionDxe and ext4 are DXE APRIORI drivers. This entry
      runs a persistent USB session, so DXE would not dispatch more drivers until
      firmware exit. Connect the read-only physical disk recursively first. */
