@@ -30,6 +30,13 @@ STATIC UINT32 mProbeCount;
 STATIC j250f_board mBoard;
 STATIC J250F_EMMC_POWER_PROTOCOL *mPower;
 
+BOOLEAN EFIAPI J250fLkRuntimePowerReady (VOID) {
+  /* The RPM provider voted both rails at their active load and fixed
+     voltages. Keep those votes alive across EBS rather than share SMD. */
+  return mPower != NULL && mHost.card_ready && mHost.rails_on &&
+         mHost.pins_active;
+}
+
 STATIC uint32_t RegRead32 (void *Ctx, uint32_t Phys) {
   (VOID)Ctx;
   return MmioRead32((UINTN)Phys);

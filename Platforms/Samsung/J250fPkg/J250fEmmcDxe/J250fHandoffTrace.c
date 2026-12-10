@@ -54,6 +54,11 @@ STATIC PYUSB_POLL_FN mPyUsbPoll = NULL;
 extern VOID EFIAPI J250fPyUsbRecordEbsAttempt(VOID);
 extern VOID EFIAPI J250fIsoResetReadTrace(VOID);
 extern BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress);
+#if defined(J250F_ADB_RAM_EXECUTION)
+extern BOOLEAN EFIAPI J250fLkRuntimePowerReady(VOID);
+extern BOOLEAN EFIAPI J250fIsoIsOfflineSdccProbe(VOID);
+extern VOID EFIAPI J250fCpu1MonArmSdccPower(VOID);
+#endif
 
 STATIC VOID PollUsbSafe(VOID) {
   if (mPyUsbPoll == NULL) {
@@ -180,6 +185,9 @@ STATIC UINT32 FindWindowsKernel(VOID) {
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
+#if defined(J250F_ADB_RAM_EXECUTION)
+  BOOLEAN ArmSdccPower = FALSE;
+#endif
   J250fPyUsbRecordEbsAttempt();
   if (Trace) {
     volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
@@ -197,6 +205,10 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
       MemoryFence();
     }
     if (KernelBase != 0) {
+#if defined(J250F_ADB_RAM_EXECUTION)
+      ArmSdccPower = J250fIsoIsOfflineSdccProbe() && J250fLkRuntimePowerReady();
+      HANDOFF_MESSAGE("[SDCC] post-EBS power service armed on success: %u\r\n", ArmSdccPower);
+#endif
       J250fCpu1MonSetKernelBase(KernelBase);
       J250fCpu1MonPatchBugCheck(KernelBase);
       HANDOFF_MESSAGE("[WINDOWS BUGCHECK] kernel found at %08x\r\n", KernelBase);
@@ -217,6 +229,10 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     mLogging = FALSE;
   }
   Status = mExit(Image, MapKey);
+#if defined(J250F_ADB_RAM_EXECUTION)
+  if (!EFI_ERROR(Status) && ArmSdccPower)
+    J250fCpu1MonArmSdccPower();
+#endif
   if (Trace) {
     J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_FAILED : J250F_EXIT_RETURNED);
   }

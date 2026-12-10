@@ -44,12 +44,15 @@ static void pause_us(j250f_emmc *h,uint32_t us){h->io.delay_us(h->context,us);}
 
 int j250f_service_power(j250f_emmc *h)
 {
-    uint32_t status, ack=0;
+    const uint32_t bus_mask=POWER_BUS_ON|POWER_BUS_OFF;
+    const uint32_t io_mask=POWER_IO_LOW|POWER_IO_HIGH;
+    uint32_t status, bus, io, ack=0;
     unsigned tries;
-    int result=J250F_OK;
-    if (!h || !h->io.read8) return J250F_E_ARGUMENT;
-    status=r32(h,J250F_REGION_CORE,CORE_PWR_STATUS);
+    if (!h || !h->io.read32) return J250F_E_ARGUMENT;
+    status=r32(h,J250F_REGION_CORE,CORE_PWR_STATUS)&(bus_mask|io_mask);
     if (!status) return J250F_OK;
+    bus=status&bus_mask;
+    io=status&io_mask;
     /* Samsung's threaded interrupt routine: write1-to-clear and retry (lost
      * first clear pulse on certain reset/power races). NO unconditional ack. */
     for (tries=0;tries<10;tries++) {
@@ -59,7 +62,10 @@ int j250f_service_power(j250f_emmc *h)
         pause_us(h,10);
     }
     if (tries==10) return J250F_E_TIMEOUT;
-    if (status&POWER_BUS_ON) {
+    if (bus==bus_mask) {
+        /* There is no unambiguous logical state to apply. */
+        ack|=POWER_BUS_FAIL;
+    } else if (bus==POWER_BUS_ON) {
         int ok = !h->io.set_rails(h->context,1,J250F_VDD_UV,J250F_VQMMC_UV);
         if (ok) {
             h->rails_on=1;
@@ -67,9 +73,8 @@ int j250f_service_power(j250f_emmc *h)
             if (ok) h->pins_active=1;
         }
         if (ok) ack|=POWER_BUS_OK;
-        else {ack|=POWER_BUS_FAIL;result=J250F_E_POWER;}
-    }
-    if (status&POWER_BUS_OFF) {
+        else ack|=POWER_BUS_FAIL;
+    } else if (bus==POWER_BUS_OFF) {
         int ok = !h->io.set_pins(h->context,0);
         if (ok) {
             h->pins_active=0;
@@ -77,20 +82,19 @@ int j250f_service_power(j250f_emmc *h)
             if (ok) h->rails_on=0;
         }
         if (ok) ack|=POWER_BUS_OK;
-        else {ack|=POWER_BUS_FAIL;result=J250F_E_POWER;}
+        else ack|=POWER_BUS_FAIL;
     }
-    if (status&(POWER_IO_LOW|POWER_IO_HIGH)) {
+    if (io) {
         /* On J250F the two DT qcom,vdd-io-voltage-level entries are
          * BOTH 1,800,000uV. Never pretend to switch to 3.0V. */
-        int ok = !h->io.set_rails(h->context,h->rails_on,
+        int ok = !(ack&POWER_BUS_FAIL) &&
+                 !h->io.set_rails(h->context,h->rails_on,
                                   J250F_VDD_UV,J250F_VQMMC_UV);
         if (ok) ack|=POWER_IO_OK;
-        else {ack|=POWER_IO_FAIL;result=J250F_E_POWER;}
+        else ack|=POWER_IO_FAIL;
     }
-    w32(h,J250F_REGION_CORE,CORE_PWR_CTL,ack);
-    sync_io(h);
-    if (result==J250F_OK && h->rails_on &&
-        (status&(POWER_BUS_ON|POWER_IO_HIGH|POWER_IO_LOW))) {
+    if (!(ack&(POWER_BUS_FAIL|POWER_IO_FAIL)) && h->rails_on &&
+        (bus==POWER_BUS_ON || io)) {
         uint32_t vendor=r32(h,J250F_REGION_HC,HC_VENDOR_SPEC);
         /* Samsung BUS_ON sets io_level=REQ_IO_HIGH. On this fixed-1.8V
          * board the pad selector must also be set without a separate IO IRQ.
@@ -98,8 +102,19 @@ int j250f_service_power(j250f_emmc *h)
         w32(h,J250F_REGION_HC,HC_VENDOR_SPEC,
             vendor|VENDOR_PAD_SWITCH_EN|VENDOR_PAD_SWITCH);
         sync_io(h);
+        /* A consumer may continue as soon as the ACK is visible. */
+        if ((r32(h,J250F_REGION_HC,HC_VENDOR_SPEC)&
+             (VENDOR_PAD_SWITCH_EN|VENDOR_PAD_SWITCH))!=
+            (VENDOR_PAD_SWITCH_EN|VENDOR_PAD_SWITCH)) {
+            if (bus==POWER_BUS_ON)
+                ack=(ack&~POWER_BUS_OK)|POWER_BUS_FAIL;
+            if (io)
+                ack=(ack&~POWER_IO_OK)|POWER_IO_FAIL;
+        }
     }
-    return result;
+    w32(h,J250F_REGION_CORE,CORE_PWR_CTL,ack);
+    sync_io(h);
+    return (ack&(POWER_BUS_FAIL|POWER_IO_FAIL)) ? J250F_E_POWER : J250F_OK;
 }
 
 static int poll_mask(j250f_emmc *h,j250f_region region,uint32_t offset,

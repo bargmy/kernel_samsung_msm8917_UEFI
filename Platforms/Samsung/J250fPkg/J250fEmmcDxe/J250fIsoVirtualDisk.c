@@ -35,6 +35,14 @@ STATIC UINT64 mIsoReadBytes;
 STATIC UINT64 mIsoNextProgress = ISO_TRACE_INTERVAL_BYTES;
 STATIC EFI_BLOCK_IO_MEDIA mIsoMedia;
 STATIC J250F_DISPLAY_SYNC_PROTOCOL *mDisplaySync;
+#if defined(J250F_ADB_RAM_EXECUTION)
+STATIC BOOLEAN mOfflineSdccProbe;
+
+BOOLEAN EFIAPI J250fIsoIsOfflineSdccProbe (VOID)
+{
+  return mIsoMounted && mOfflineSdccProbe;
+}
+#endif
 STATIC ISO_DEVICE_PATH mIsoPath = {
   {
     { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, { sizeof(VENDOR_DEVICE_PATH), 0 } },
@@ -162,6 +170,16 @@ EFI_STATUS EFIAPI J250fIsoMount(VOID)
   if (EFI_ERROR(Status) || IsoSize < ISO_BLOCK_BYTES) {
     return EFI_ERROR(Status) ? Status : EFI_BAD_BUFFER_SIZE;
   }
+
+#if defined(J250F_ADB_RAM_EXECUTION)
+  {
+    STATIC CONST CHAR8 Tag[] = "J250F-SDCC-185-OFFLINEALL";
+    CHAR8 Data[sizeof(Tag)];
+    /* Explicit opt-in in the diagnostic ISO's reserved system area. */
+    mOfflineSdccProbe = !EFI_ERROR(J250fWpPrivateRead(0, 0x7F00U, sizeof(Data), Data)) &&
+                        CompareMem(Data, Tag, sizeof(Tag)) == 0;
+  }
+#endif
 
   Status = J250fWpPrivateConceal();
   if (EFI_ERROR(Status)) {

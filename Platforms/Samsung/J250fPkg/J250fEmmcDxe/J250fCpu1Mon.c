@@ -15,8 +15,8 @@
 #include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
 
-STATIC_ASSERT(sizeof(mCpu1Payload) <= J250F_CPU1_MAILBOX_BASE - J250F_CPU1_CODE_BASE,
-              "CPU1 payload overlaps the mailbox");
+STATIC_ASSERT(sizeof(mCpu1Payload) <= J250F_CPU1_CODE_SIZE,
+              "CPU1 payload exceeds its reserved code window");
 STATIC_ASSERT(J250F_SDCC_TRACE_BASE >= J250F_CPU1_CRASH_BASE + sizeof(J250F_CPU1_CRASH_RECORD),
               "SDCC trace overlaps CPU1 crash record");
 STATIC_ASSERT(J250F_SDCC_TRACE_BASE + J250F_SDCC_TRACE_SIZE <= J250F_CPU1_LOG_BASE,
@@ -171,6 +171,7 @@ J250fCpu1MonStart (
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
   ZeroMem ((VOID *)(UINTN)J250F_SDCC_TRACE_BASE, J250F_SDCC_TRACE_SIZE);
+  *(volatile UINT32 *)(UINTN)J250F_SDCC_POWER_ARM = 0;
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
   Mbox->UsbHandoff = 0U;
@@ -181,6 +182,7 @@ J250fCpu1MonStart (
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_SDCC_TRACE_BASE, J250F_SDCC_TRACE_SIZE);
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_SDCC_POWER_ARM, sizeof (UINT32));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
 
   ZeroMem (&Smc, sizeof (Smc));
@@ -218,6 +220,12 @@ J250fCpu1MonStart (
           Mbox->Sctlr
           );
   LogLine (Text, Len);
+}
+
+VOID EFIAPI J250fCpu1MonArmSdccPower (VOID)
+{
+  *(volatile UINT32 *)(UINTN)J250F_SDCC_POWER_ARM = 1U;
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_SDCC_POWER_ARM, sizeof (UINT32));
 }
 
 VOID

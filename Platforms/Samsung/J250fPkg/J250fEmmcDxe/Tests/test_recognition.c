@@ -21,6 +21,12 @@ static uint32_t corrupt_xo_data(void *c,j250f_region r,uint32_t a) {
  return value;
 }
 
+static void reject_pad_write(void *c,j250f_region r,uint32_t a,uint32_t v)
+{
+ if(r==J250F_REGION_HC && a==0x10c) v&=~0x10000u;
+ write32(c,r,a,v);
+}
+
 static void test_transfer_clock(void) {
  emu e;
  j250f_emmc h;
@@ -135,6 +141,15 @@ int main(void) {
  ASSERT(raw32(e.hc+0x10c)==0x0a1c && e.last_pwr_ack==2);
  e.fail_pins=0;e.core[0xdc]=1;ASSERT(j250f_service_power(&h)==J250F_OK);
  ASSERT(!h.rails_on && raw32(e.hc+0x10c)==0x0a1c);
+ e.core[0xdc]=0x13;
+ ASSERT(j250f_service_power(&h)==J250F_E_POWER);
+ ASSERT(!h.rails_on && !h.pins_active && e.last_pwr_ack==2 && e.core[0xdc]==0x10);
+ h.io.write32=reject_pad_write;
+ e.core[0xdc]=0x0a;
+ ASSERT(j250f_service_power(&h)==J250F_E_POWER && e.last_pwr_ack==0x0a);
+ h.io.write32=write32;
+ e.core[0xdc]=0x08;
+ ASSERT(j250f_service_power(&h)==J250F_OK && e.last_pwr_ack==0x04);
  setup(&e);e.ext_csd[179]=0x48;o=ops;
  ASSERT(j250f_init_host(&h,&o,&e)==J250F_OK);
  write16(&e,J250F_REGION_HC,0x3e,0x120);

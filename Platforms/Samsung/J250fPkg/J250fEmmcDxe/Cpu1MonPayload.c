@@ -1,6 +1,6 @@
 /** @file
   Freestanding ARM32 CPU1 monitor payload for MSM8917 (J250F).
-  Compiled to flat binary at 0xD8000000 (Upper RAM Reserved, MMU off)
+  Compiled to flat binary at 0xD8008000 (Upper RAM Reserved, MMU off)
   and embedded into J250fCpu1MonPayload.h.
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -145,6 +145,7 @@ typedef struct {
 } USB_TD;
 
 void cpu1_main(volatile CPU1_MAILBOX *mbox);
+int cpu1_service_sdcc_power(uint32_t counter_hz);
 
 __attribute__((section(".text.entry"), naked))
 void _start(volatile CPU1_MAILBOX *mbox) {
@@ -167,13 +168,13 @@ static inline void dsb_sy(void) {
   __asm__ volatile("dsb sy" ::: "memory");
 }
 
-static void trace_sdcc(uint32_t now, uint32_t counter_hz) {
+static void trace_sdcc(uint32_t now, uint32_t counter_hz, uint32_t force) {
   volatile uint32_t *trace = (volatile uint32_t *)J250F_SDCC_TRACE_BASE;
   uint32_t count = trace[1];
   uint32_t power = 0, clock = 0, signal = 0;
   static uint32_t next;
 
-  if ((int32_t)(now - next) < 0 && count != 0)
+  if (!force && (int32_t)(now - next) < 0 && count != 0)
     return;
   next = now + counter_hz / 1000U;
   if (count >= J250F_SDCC_TRACE_MAX)
@@ -593,6 +594,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t btn_ticks;
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
+  uint32_t last_sdcc_tick = 0;
   uint32_t display_row = 0;
   uint32_t spmi_ch;
   uint8_t btn_prev = 0;
@@ -634,7 +636,24 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     }
     kbase = mbox->KernelBase;
     if (kbase != 0U) {
-      trace_sdcc(lo, counter_hz);
+      trace_sdcc(lo, counter_hz, 0);
+      if (lo - last_sdcc_tick >= counter_hz / 25000U &&
+          mmio_read(J250F_SDCC_POWER_ARM) == 1U) {
+        last_sdcc_tick = lo;
+        if (!(mmio_read(0x0184201CU) & (1U << 31)) &&
+            (mmio_read(0x078240DCU) & 0xFU)) {
+          trace_sdcc(lo, counter_hz, 1);
+          int result = cpu1_service_sdcc_power(counter_hz);
+          uint32_t after, ignored;
+          __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(after), "=r"(ignored));
+          trace_sdcc(after, counter_hz, 1);
+          if (result != 0) {
+            log_event(0x45504453U /* "SDPE" */, (uint32_t)result, 0, 0, 0);
+            if (result == -2)
+              mmio_write(J250F_SDCC_POWER_ARM, 2U);
+          }
+        }
+      }
       uint32_t kbug = mmio_read(kbase + WIN81_BUGCHECK_RVA);
       uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + WIN81_KE_NUMBER_PROCESSORS_RVA);
       uint32_t kticks = mmio_read(kbase + WIN81_KE_TICK_COUNT_RVA);
@@ -653,7 +672,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       if (mbox->UsbHandoff != 0U) {
         usb_init(mbox);
         usb_started = 1U;
-      } else {
+      } else if (mmio_read(J250F_SDCC_POWER_ARM) != 1U) {
         for (volatile uint32_t d = 0x10000U; d > 0U; d--) {}
       }
     } else {
