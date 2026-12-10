@@ -11,6 +11,7 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250USB", 1)
             Name (_HID, "SAM2501")
             Name (_CID, EisaId ("PNP0D20"))
             Name (_UID, Zero)
+            Name (_HRV, One)
             Name (_CCA, Zero)
             Name (_CRS, ResourceTemplate ()
             {
