@@ -6,6 +6,7 @@
 #define HC 0x07824900U
 #define GCC_AHB 0x0184201CU
 #define GCC_CFG 0x01842008U
+#define PRESENT_LINE_LEVELS 0x01F00000U
 
 /* Capture changes for twelve seconds after the active test is armed. The
    snapshot is best effort: Windows owns the registers and may clear status
@@ -52,8 +53,14 @@ void cpu1_trace_sdcc_commands(uint32_t tick, uint32_t hz)
                               + count * J250F_SDCC_COMMAND_WORDS;
     if (count != 0) {
         volatile const uint32_t *previous = entry - J250F_SDCC_COMMAND_WORDS;
-        for (i = 1; i < J250F_SDCC_COMMAND_WORDS; ++i)
-            changed |= previous[i] != sample[i];
+        for (i = 1; i < J250F_SDCC_COMMAND_WORDS; ++i) {
+            uint32_t difference = previous[i] ^ sample[i];
+            /* Command/data wire levels change throughout a transaction.
+               Keep the raw levels in snapshots triggered by other fields. */
+            if (offsets[i - 1] == 0x24)
+                difference &= ~PRESENT_LINE_LEVELS;
+            changed |= difference != 0;
+        }
     }
     if (!changed)
         return;

@@ -151,7 +151,7 @@ def dump_sdcc_commands(dev):
     if magic != 0x5344434D or not count or not hz:
         print("No SDHCI command trace recorded.")
         return
-    if count > 256:
+    if count > 512:
         raise SystemExit(f"Invalid SDHCI trace entry count: {count}")
 
     nominal_mhz = (caps >> 8) & 0xFF
@@ -189,7 +189,7 @@ def dump_sdcc_commands(dev):
             f"clock={clock:08X} adma_err={adma & 0xFF:02X} auto_cmd_err={auto_host2 & 0xFFFF:04X}"
         )
     if full:
-        print("SDHCI command trace reached its 256-entry limit.")
+        print("SDHCI command trace reached its buffer limit.")
 
 
 def main() -> None:

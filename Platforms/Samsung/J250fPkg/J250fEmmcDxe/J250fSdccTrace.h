@@ -14,7 +14,7 @@
 /* Upper RAM Reserved, disjoint from the payload, mailbox, and USB buffers. */
 #define J250F_SDCC_COMMAND_BASE   0xD8010000U
 #define J250F_SDCC_COMMAND_MAGIC  0x5344434DU
-#define J250F_SDCC_COMMAND_MAX    256U
+#define J250F_SDCC_COMMAND_MAX    512U
 #define J250F_SDCC_COMMAND_WORDS  16U
 #define J250F_SDCC_COMMAND_HEADER 32U
 
