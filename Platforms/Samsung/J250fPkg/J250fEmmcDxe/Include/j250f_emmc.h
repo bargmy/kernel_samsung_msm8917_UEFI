@@ -102,6 +102,7 @@ typedef struct j250f_emmc {
     j250f_trace trace[J250F_TRACE_DEPTH];
     int (*diagnostic_apply)(void *);
     void (*diagnostic_capture)(void *,j250f_trace *);
+    void (*diagnostic_ext_csd)(unsigned phase);
     void *diagnostic_context;
     uint8_t cid_valid;
     uint8_t ext_csd[512];

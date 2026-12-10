@@ -30,6 +30,51 @@ STATIC UINT32 mProbeCount;
 STATIC j250f_board mBoard;
 STATIC J250F_EMMC_POWER_PROTOCOL *mPower;
 
+#if defined(J250F_ADB_RAM_EXECUTION)
+STATIC UINT32 mExtCsdTrace[3][16];
+STATIC UINT32 mExtCsdTracePhases;
+
+STATIC VOID CaptureExtCsd(unsigned Phase)
+{
+  UINT32 *Sample = mExtCsdTrace[Phase];
+  Sample[0] = MmioRead16(J250F_HC_PHYS + 0x0C);
+  Sample[1] = MmioRead32(J250F_HC_PHYS + 0x0C);
+  Sample[2] = MmioRead32(J250F_HC_PHYS + 0x04);
+  Sample[3] = MmioRead32(J250F_HC_PHYS + 0x08);
+  Sample[4] = MmioRead32(J250F_HC_PHYS + 0x24);
+  Sample[5] = MmioRead32(J250F_HC_PHYS + 0x28);
+  Sample[6] = MmioRead32(J250F_HC_PHYS + 0x2C);
+  Sample[7] = MmioRead32(J250F_HC_PHYS + 0x30);
+  Sample[8] = MmioRead16(J250F_HC_PHYS + 0x3E);
+  Sample[9] = MmioRead32(J250F_HC_PHYS + 0x40);
+  Sample[10] = MmioRead32(J250F_HC_PHYS + 0x100);
+  Sample[11] = MmioRead32(J250F_HC_PHYS + 0x10C);
+  Sample[12] = MmioRead32(J250F_HC_PHYS + 0x11C);
+  Sample[13] = MmioRead32(J250F_CORE_PHYS + 0x78);
+  Sample[14] = MmioRead32(J250F_GCC_PHYS + 0x42008);
+  Sample[15] = MmioRead32(J250F_HC_PHYS + 0x10);
+  mExtCsdTracePhases |= 1U << Phase;
+}
+
+STATIC VOID LogExtCsd(int Result)
+{
+  STATIC CONST CHAR8 *CONST Phases[] = {"before", "submitted", "complete"};
+  CHAR8 Text[320];
+  for (UINTN Phase = 0; Phase < ARRAY_SIZE(Phases); ++Phase) {
+    if (!(mExtCsdTracePhases & (1U << Phase))) continue;
+    CONST UINT32 *S = mExtCsdTrace[Phase];
+    UINTN Len = AsciiSPrint(Text, sizeof(Text),
+      "[UEFI CMD8 %a] result=%d xfer16=%04x cmd32=%08x block=%08x arg=%08x "
+      "present=%08x host=%08x clock=%08x irq=%08x hc2=%04x caps=%08x "
+      "dll=%08x vendor=%08x vendor_caps=%08x core=%08x gcc=%08x rsp=%08x\r\n",
+      Phases[Phase], Result, S[0], S[1], S[2], S[3], S[4], S[5], S[6], S[7],
+      S[8], S[9], S[10], S[11], S[12], S[13], S[14], S[15]);
+    J250fRamLogWrite(Text, Len);
+    SerialPortWrite((UINT8 *)Text, Len);
+  }
+}
+#endif
+
 BOOLEAN EFIAPI J250fLkRuntimePowerReady (VOID) {
   /* The RPM provider voted both rails at their active load and fixed
      voltages. Keep those votes alive across EBS rather than share SMD. */
@@ -194,7 +239,15 @@ EFI_STATUS EFIAPI J250fLkBoardOpen(OUT J250F_LK_DISK *Disk) {
   }
   if (Result==J250F_OK) {
     J250fEmmcDebugAttach(&mHost);
+#if defined(J250F_ADB_RAM_EXECUTION)
+    mExtCsdTracePhases=0;
+    mHost.diagnostic_ext_csd=CaptureExtCsd;
+#endif
     Result=j250f_init_card(&mHost);
+#if defined(J250F_ADB_RAM_EXECUTION)
+    mHost.diagnostic_ext_csd=NULL;
+    LogExtCsd(Result);
+#endif
   }
   if (Result!=J250F_OK) {
     CHAR8 Text[384];

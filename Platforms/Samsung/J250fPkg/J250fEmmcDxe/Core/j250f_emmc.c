@@ -318,8 +318,10 @@ static int command(j250f_emmc *h,unsigned cmd,uint32_t arg,unsigned response,
     }
     if (data_len) command_bits|=CMD_DATA;
     if (cmd==12) command_bits|=CMD_ABORT;
+    if (cmd==8 && data_len && h->diagnostic_ext_csd) h->diagnostic_ext_csd(0);
     w16(h,J250F_REGION_HC,HC_COMMAND,(uint16_t)((cmd<<8)|command_bits));
     sync_io(h);
+    if (cmd==8 && data_len && h->diagnostic_ext_csd) h->diagnostic_ext_csd(1);
     /* Wait for command response, or any error, without assuming IRQ wire. */
     intr=0;
     for(n=0;n<100000;n++) {
@@ -536,6 +538,7 @@ int j250f_init_card(j250f_emmc *h)
     rc=short_cmd(h,7,h->rca<<16,RSP_48_BUSY,&rsp);
     if(rc) return rc;
     rc=command(h,8,0,RSP_48,h->ext_csd,0,512,&rsp);
+    if (h->diagnostic_ext_csd) h->diagnostic_ext_csd(2);
     if(rc) return rc;
     /* Do not address an unknown/zero-sized eMMC: SEC_COUNT in EXT_CSD. */
     h->capacity_sectors=(uint32_t)h->ext_csd[212]|

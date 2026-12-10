@@ -147,22 +147,26 @@ def read_ramlog(dev, base: int):
 def dump_sdcc_commands(dev):
     base = 0xD8010000
     header = struct.unpack("<8I", mem_read(dev, base, 32))
-    magic, count, hz, full, caps, caps2, gcc, _ = header
+    magic, count, hz, full, caps, caps2, gcc, words = header
     if magic != 0x5344434D or not count or not hz:
         print("No SDHCI command trace recorded.")
         return
     if count > 512:
         raise SystemExit(f"Invalid SDHCI trace entry count: {count}")
+    words = words or 16
+    if words not in (16, 22):
+        raise SystemExit(f"Unsupported SDHCI trace record size: {words}")
 
     nominal_mhz = (caps >> 8) & 0xFF
     print(f"caps=0x{caps:08X} caps2=0x{caps2:08X} gcc=0x{gcc:08X} "
           f"advertised_base={nominal_mhz} MHz")
-    raw = mem_read(dev, base + 32, count * 64)
+    raw = mem_read(dev, base + 32, count * words * 4)
     first, = struct.unpack_from("<I", raw)
     previous_command = None
     dma_modes = ("SDMA", "ADMA1", "ADMA2-32", "ADMA2-64")
-    for (tick, block, arg, command, r0, r1, r2, r3, present, host, clock,
-         irq, enable, signal, adma, auto_host2) in struct.iter_unpack("<16I", raw):
+    for record in struct.iter_unpack(f"<{words}I", raw):
+        (tick, block, arg, command, r0, r1, r2, r3, present, host, clock,
+         irq, enable, signal, adma, auto_host2) = record[:16]
         ms = ((tick - first) & 0xFFFFFFFF) * 1000 / hz
         flags = command >> 16
         cmd = (flags >> 8) & 0x3F
@@ -188,6 +192,10 @@ def dump_sdcc_commands(dev):
             f"  host={host:08X} host2={auto_host2 >> 16:04X} "
             f"clock={clock:08X} adma_err={adma & 0xFF:02X} auto_cmd_err={auto_host2 & 0xFFFF:04X}"
         )
+        if words == 22:
+            xfer16, dll, vendor, vendor_caps, core, gcc = record[16:]
+            print(f"  xfer16={xfer16:04X} dll={dll:08X} vendor={vendor:08X} "
+                  f"vendor_caps={vendor_caps:08X} core={core:08X} gcc={gcc:08X}")
     if full:
         print("SDHCI command trace reached its buffer limit.")
 
