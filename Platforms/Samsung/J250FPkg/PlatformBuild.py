@@ -158,6 +158,7 @@ class PlatformBuilder( UefiBuilder, BuildSettingsManager):
         self.env.SetValue("BLD_*_FD_BASE", self.env.GetValue("FD_BASE"), "Default")
         self.env.SetValue("BLD_*_FD_SIZE", self.env.GetValue("FD_SIZE"), "Default")
         self.env.SetValue("BLD_*_FD_BLOCKS", self.env.GetValue("FD_BLOCKS"), "Default")
+        self.env.SetValue("BLD_*_J250F_BUILD_EPOCH", str(int(time.time())), "UTC build time")
         return 0
 
     def PlatformPreBuild(self):

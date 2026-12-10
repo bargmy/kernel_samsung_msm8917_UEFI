@@ -36,5 +36,6 @@
   IoLib
   DebugLib
   TimerLib
+  TimeBaseLib
   HobLib
   PcdLib

@@ -1,6 +1,7 @@
 /** Pre-OS handoff trace; never suppresses a reset or changes image policy.
     SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <Uefi.h>
+#include <Guid/GlobalVariable.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/J250fDisplaySync.h>
 #include <Protocol/LoadedImage.h>
@@ -115,6 +116,17 @@ STATIC EFI_STATUS EFIAPI TraceStart(EFI_HANDLE Image, UINTN *ExitBytes, CHAR16 *
     EFI_STATUS InfoStatus;
     mLogging = TRUE;
     J250fIsoResetReadTrace();
+    EFI_TIME Time = {0};
+    UINT8 SecureBoot = 0xff, SetupMode = 0xff;
+    UINTN SecureBootSize = sizeof(SecureBoot), SetupModeSize = sizeof(SetupMode);
+    EFI_STATUS TimeStatus = gRT->GetTime(&Time, NULL);
+    EFI_STATUS SecureBootStatus = gRT->GetVariable(
+      L"SecureBoot", &gEfiGlobalVariableGuid, NULL, &SecureBootSize, &SecureBoot);
+    EFI_STATUS SetupModeStatus = gRT->GetVariable(
+      L"SetupMode", &gEfiGlobalVariableGuid, NULL, &SetupModeSize, &SetupMode);
+    HANDOFF_MESSAGE("[WIN81 FIRMWARE] GetTime=%r %04u-%02u-%02u %02u:%02u:%02u SecureBoot=%r/%u SetupMode=%r/%u\r\n",
+                    TimeStatus, Time.Year, Time.Month, Time.Day, Time.Hour, Time.Minute,
+                    Time.Second, SecureBootStatus, SecureBoot, SetupModeStatus, SetupMode);
     InfoStatus = gBS->HandleProtocol(Image, &gEfiLoadedImageProtocolGuid, (VOID **)&Info);
     HANDOFF_MESSAGE("[WP81 HANDOFF] StartImage ENTER image=%p info=%r base=%p size=%Lu\r\n",
                     Image, InfoStatus, Info ? Info->ImageBase : NULL,

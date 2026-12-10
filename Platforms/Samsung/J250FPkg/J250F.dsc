@@ -31,6 +31,7 @@
   USE_UART                       = 0
   DEFINE J250F_REMOTE_INPUT      = 0
   DEFINE J250F_USB_HOST          = 1
+  DEFINE J250F_BUILD_EPOCH       = 1546300800
   # DEBUG-only Qualcomm SDCC experiment. Set to 0 for generic PNP0D40.
   DEFINE J250F_EMMC_QCOM         = 1
   # Mu's compositor consumes/hides the real GOP and assumes a linear 32-bit
@@ -39,7 +40,7 @@
   USE_MS_GOP_OVERRIDE             = 0
 
 [BuildOptions.common]
-  GCC:*_*_*_CC_FLAGS = -DJ250F_PLATFORM=1 -DJ250F_REMOTE_INPUT=$(J250F_REMOTE_INPUT) -DJ250F_USB_HOST=$(J250F_USB_HOST)
+  GCC:*_*_*_CC_FLAGS = -DJ250F_PLATFORM=1 -DJ250F_REMOTE_INPUT=$(J250F_REMOTE_INPUT) -DJ250F_USB_HOST=$(J250F_USB_HOST) -DJ250F_BUILD_EPOCH=$(J250F_BUILD_EPOCH)
 !if $(TARGET) == DEBUG && $(USE_UART) == 0
   GCC:DEBUG_*_*_CC_FLAGS = -DJ250F_PERSISTENT_TEXT_LOG=1
 !endif

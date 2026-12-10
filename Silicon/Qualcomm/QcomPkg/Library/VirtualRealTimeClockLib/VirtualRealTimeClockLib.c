@@ -25,18 +25,21 @@
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
 #include <Library/RealTimeClockLib.h>
+#include <Library/TimeBaseLib.h>
 #include <Library/TimerLib.h>
 
+#if defined(J250F_BUILD_EPOCH)
+STATIC UINT64 mRtcStartCounter;
+#else
 STATIC EFI_TIME BaseTime;
+#endif
 
 /**
 Returns the current time and date information, and the time-keeping capabilities
 of the virtual RTC.
 
-For simplicity, this LibGetTime does not report Years/Months, instead it will
-only report current Day, Hours, Minutes and Seconds starting from the begining
-of CPU up-time. Otherwise, a more complex logic will be required to account for
-leap years and days/month differences.
+J250F uses the firmware build timestamp as its UTC epoch. Other platforms
+retain the original relative clock.
 
 @param  Time                  A pointer to storage to receive a snapshot of the
 current time.
@@ -59,12 +62,6 @@ LibGetTime(OUT EFI_TIME *Time, OUT EFI_TIME_CAPABILITIES *Capabilities)
     return EFI_INVALID_PARAMETER;
   }
 
-  //
-  // Depend on ARM generic timer to report date/time relative to the
-  // start of CPU timer counting where date and time will always
-  // be relative to the date/time 1/1/1900 00H:00M:00S
-  //
-
   ASSERT(Freq != 0);
   if (Freq == 0) {
     return EFI_DEVICE_ERROR;
@@ -72,10 +69,24 @@ LibGetTime(OUT EFI_TIME *Time, OUT EFI_TIME_CAPABILITIES *Capabilities)
 
   if (Capabilities) {
     Capabilities->Accuracy   = 0;
+#if defined(J250F_BUILD_EPOCH)
+    Capabilities->Resolution = 1;
+#else
     Capabilities->Resolution = Freq;
+#endif
     Capabilities->SetsToZero = FALSE;
   }
 
+#if defined(J250F_BUILD_EPOCH)
+  // The PMIC counter on this device has no reliable UTC epoch. Use the UTC
+  // firmware build time and count elapsed time from RTC initialization.
+  UINT64 Epoch = (UINT64)J250F_BUILD_EPOCH +
+                 DivU64x32(GetPerformanceCounter() - mRtcStartCounter, Freq);
+  if (Epoch > MAX_UINT32) {
+    return EFI_DEVICE_ERROR;
+  }
+  EpochToEfiTime((UINTN)Epoch, Time);
+#else
   UINT64 ElapsedSeconds = GetPerformanceCounter() / Freq;
 
   //
@@ -100,6 +111,7 @@ LibGetTime(OUT EFI_TIME *Time, OUT EFI_TIME_CAPABILITIES *Capabilities)
   ElapsedSeconds %= SECONDS_PER_MINUTE;
 
   Time->Second = ElapsedSeconds;
+#endif
 
   //
   // Not required to report in our special case
@@ -192,8 +204,12 @@ EFI_STATUS
 EFIAPI
 LibRtcInitialize(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 {
+#if defined(J250F_BUILD_EPOCH)
+  mRtcStartCounter = GetPerformanceCounter();
+#else
   BaseTime.Year  = 2019;
   BaseTime.Month = 1;
+#endif
 
   return EFI_SUCCESS;
 }
