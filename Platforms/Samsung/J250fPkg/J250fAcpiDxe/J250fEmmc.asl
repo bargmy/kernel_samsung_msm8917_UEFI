@@ -7,8 +7,9 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250EMMC", 1)
     {
         Device (SDC1)
         {
-            Name (_HID, "SAM2502")
-            Name (_CID, EisaId ("PNP0D40"))
+            // Test direct matching against the inbox ARM32 sdbus.inf.
+            Name (_HID, EisaId ("PNP0D40"))
+            Name (_STA, 0x0F)
             Name (_UID, Zero)
             Name (_CCA, Zero)
             Name (_CRS, ResourceTemplate ()
