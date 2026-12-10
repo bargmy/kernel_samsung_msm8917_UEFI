@@ -13,6 +13,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include "J250fEmmcAml.h"
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
 #include <Library/CacheMaintenanceLib.h>
@@ -458,6 +459,9 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   mGtdt.NonSecurePL2TimerFlags = 0x02;
   Status = Acpi->InstallAcpiTable(Acpi, &mGtdt, sizeof(mGtdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] GTDT install: %r\n", Status));
+
+  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mEmmcSsdt, sizeof(mEmmcSsdt), &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] eMMC SSDT install: %r\n", Status));
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
   *(volatile UINT32 *)(UINTN)J250F_INPUT_MAILBOX = 0;
