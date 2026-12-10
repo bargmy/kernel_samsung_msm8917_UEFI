@@ -5,7 +5,9 @@ Requires: pip install pyusb (and libusb-package + WinUSB driver on Windows).
 """
 import argparse
 import pathlib
+import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -28,6 +30,7 @@ REQ_REBOOT = 0x8A
 REQ_JOB_STATUS = 0x8B
 REQ_CPU1_STATUS = 0x90
 REQ_CPU1_WDT = 0x91
+REQ_REBOOT_RECOVERY = 0x92
 
 JOB_STATES = {0: "IDLE", 1: "QUEUED", 2: "RUNNING", 3: "DONE"}
 JOB_TYPES = {0: "NONE", 1: "CMD", 2: "EFI"}
@@ -210,6 +213,8 @@ def main() -> None:
     sub.add_parser("info")
     sub.add_parser("status")
     sub.add_parser("reboot")
+    recovery = sub.add_parser("reboot-recovery", help="reboot from WinPE to TWRP")
+    recovery.add_argument("--serial", help="ADB serial to verify in recovery")
     sub.add_parser("shell")
     sub.add_parser("ramlog", help="print RAM crash log of the previous and current boot")
 
@@ -250,6 +255,8 @@ def main() -> None:
     cw.add_argument("op", choices=("off", "kick"))
 
     a = p.parse_args()
+    if a.action == "reboot-recovery" and a.serial and not shutil.which("adb"):
+        p.error("--serial requires adb on PATH")
     dev = open_device(a.vid, a.pid)
 
     if a.action == "ping":
@@ -304,6 +311,21 @@ def main() -> None:
     elif a.action == "reboot":
         ctrl_out(dev, REQ_REBOOT)
         print("Reboot requested.")
+    elif a.action == "reboot-recovery":
+        ctrl_out(dev, REQ_REBOOT_RECOVERY)
+        print("Recovery reboot requested.", flush=True)
+        if a.serial:
+            adb = ["adb", "-s", a.serial]
+            try:
+                subprocess.run([*adb, "wait-for-recovery"], timeout=90, check=True)
+                version = subprocess.check_output(
+                    [*adb, "shell", "getprop", "ro.twrp.version"], timeout=10, text=True
+                ).strip()
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+                raise SystemExit(f"Could not verify TWRP on {a.serial}: {error}") from error
+            if not version:
+                raise SystemExit(f"{a.serial} is in recovery, but did not report a TWRP version.")
+            print(f"TWRP {version} connected on {a.serial}.")
     elif a.action == "cpu1-status":
         pkt = ctrl_in(dev, REQ_CPU1_STATUS, 120)
         mb = struct.unpack("<16I", pkt[:64])

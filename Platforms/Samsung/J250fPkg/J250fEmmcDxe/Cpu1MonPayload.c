@@ -32,6 +32,16 @@
 #define GPIO_HOME          128U
 #define SPMI_BASE          0x02000000U
 #define PMIC_ARB_V2        0x20010000U
+#define PON_CHANNEL_MISSING 256U
+#define PON_PS_HOLD_TYPE    0x5AU
+#define PON_PS_HOLD_ENABLE  0x5BU
+#define PON_RESTART_REASON  0x8FU
+#define PS_HOLD             0x004AB000U
+#define IMEM_RESTART_REASON 0x0860065CU
+#define IMEM_RECOVERY       0x77665502U
+#define PON_HARD_RESET      7U
+#define PON_RESET_ENABLE    0x80U
+#define PON_RECOVERY        (1U << 2)
 
 /* MSM8917 ChipIdea USB2 controller */
 #define USB_BASE     0x078DB000U
@@ -81,6 +91,7 @@
 #define REQ_MEM_WRITE   0x83U
 #define REQ_CPU1_STATUS 0x90U
 #define REQ_CPU1_WDT    0x91U
+#define REQ_REBOOT_RECOVERY 0x92U
 
 typedef struct {
   uint32_t Magic;      /* 0x00 */
@@ -282,6 +293,7 @@ static const uint8_t kMsCompat[] = {
 static uint32_t g_cur_addr = 0;
 static uint8_t g_rx_pending = 0;
 static uint8_t g_need_status_out = 0;
+static uint8_t g_recovery_pending;
 static USB_SETUP g_rx_setup;
 
 static void usb_prime(uint32_t ep_bit, volatile USB_TD *td, uint32_t len, uint32_t buf) {
@@ -337,6 +349,7 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
 
   g_rx_pending = 0;
   g_need_status_out = 0;
+  g_recovery_pending = 0;
   mbox->UsbResets++;
   log_event(0x52425355U /* "USBR" */, mbox->UsbResets, mmio_read(USB_BASE + USBSTS), mmio_read(USB_BASE + PORTSC), 0U);
 }
@@ -467,13 +480,22 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
     dsb_sy();
     usb_send_ep0(0, 0, 0);
     return;
+  case REQ_REBOOT_RECOVERY:
+    if (s->Type != 0x40U || s->Value != 0U || s->Index != 0U ||
+        s->Length != 0U || mbox->KernelBase == 0U) {
+      usb_stall_ep0();
+      return;
+    }
+    g_recovery_pending = 1U;
+    usb_send_ep0(0, 0, 0);
+    return;
   default:
     usb_stall_ep0();
     return;
   }
 }
 
-static void usb_poll(volatile CPU1_MAILBOX *mbox) {
+static int usb_poll(volatile CPU1_MAILBOX *mbox) {
   uint32_t sts = mmio_read(USB_BASE + USBSTS);
   uint32_t setup_stat;
   uint32_t comp;
@@ -515,11 +537,18 @@ static void usb_poll(volatile CPU1_MAILBOX *mbox) {
       g_need_status_out = 0;
       usb_prime(RX0, td_out, 0, DMA_BUF_BASE);
     }
+    if ((comp & TX0) && g_recovery_pending) {
+      g_recovery_pending = 0;
+      /* dTD status bits [7:0] are clear after a successful status stage. */
+      if ((td_in->Info & 0xFFU) == 0U)
+        return 1;
+    }
   }
 
   setup_stat = mmio_read(USB_BASE + SETUPSTAT);
   if (setup_stat & 1U) {
     USB_SETUP s;
+    g_recovery_pending = 0;
     do {
       mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_TRIPWIRE);
       copy_mem(&s, qh[0].Setup, 8U);
@@ -528,33 +557,108 @@ static void usb_poll(volatile CPU1_MAILBOX *mbox) {
     mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_TRIPWIRE);
     handle_setup(mbox, &s);
   }
+  return 0;
 }
 
 static uint32_t spmi_find_pon_channel(void) {
   if (mmio_read(SPMI_BASE + 0xF000U) < PMIC_ARB_V2)
-    return 0U;
+    return PON_CHANNEL_MISSING;
   for (uint32_t i = 0U; i < 256U; i++) {
     uint32_t entry = mmio_read(SPMI_BASE + 0xF800U + i * 4U);
     if ((entry & 0xFFF00U) == 0x00800U)
       return i;
   }
-  return 0U;
+  return PON_CHANNEL_MISSING;
 }
 
-static uint8_t spmi_read_pon_rt_sts(uint32_t ch) {
-  uint32_t base = SPMI_BASE + 0xC00000U + ch * 0x8000U;
-  uint32_t st = 0U;
+static int spmi_pon_transfer(uint32_t ch, uint32_t reg, uint8_t *value, int write) {
+  if (ch == PON_CHANNEL_MISSING)
+    return 0;
+  uint32_t base = SPMI_BASE + (write ? 0x400000U : 0xC00000U) + ch * 0x8000U;
+  uint32_t opcode = write ? 0U : 1U; /* EXT_REG_WRITE/READ_LONG */
+  if (write)
+    mmio_write(base + 0x10U, *value);
   mmio_write(base + 0x4U, 0U);
-  /* EXT_REG_READ_LONG (1), sid=0, pid=0x08, off=0x10, byte_cnt=0 */
-  mmio_write(base, (1U << 27) | (0x08U << 12) | (0x10U << 4));
+  mmio_write(base, (opcode << 27) | (0x08U << 12) | (reg << 4));
   for (uint32_t t = 0U; t < 4096U; t++) {
-    st = mmio_read(base + 0x8U);
-    if (st != 0U)
-      break;
+    uint32_t status = mmio_read(base + 0x8U);
+    if (status == 0U)
+      continue;
+    if (status != 1U)
+      return 0;
+    if (!write)
+      *value = (uint8_t)mmio_read(base + 0x18U);
+    return 1;
   }
-  if (st != 1U)
-    return 0U;
-  return (uint8_t)(mmio_read(base + 0x18U) & 0xFFU);
+  return 0;
+}
+
+static int pon_write_verified(uint32_t ch, uint32_t reg, uint8_t value) {
+  uint8_t readback;
+  return spmi_pon_transfer(ch, reg, &value, 1) &&
+         spmi_pon_transfer(ch, reg, &readback, 0) && readback == value;
+}
+
+static void recovery_reset_delay(uint32_t counter_hz) {
+  uint32_t start, now, ignored;
+  __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(start), "=r"(ignored));
+  do {
+    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(now), "=r"(ignored));
+  } while (now - start < counter_hz / 2000U);
+}
+
+static void reboot_recovery(uint32_t ch, uint32_t counter_hz) {
+  uint8_t type, enable, reason;
+  uint32_t stage = 1U;
+  uint32_t restored = 0U;
+  if (!spmi_pon_transfer(ch, PON_PS_HOLD_TYPE, &type, 0) ||
+      !spmi_pon_transfer(ch, PON_PS_HOLD_ENABLE, &enable, 0) ||
+      !spmi_pon_transfer(ch, PON_RESTART_REASON, &reason, 0))
+    goto failed;
+
+  /* Match the stock kernel's PS_HOLD sequence and persistent recovery reason. */
+  stage = 2U;
+  if (!pon_write_verified(ch, PON_PS_HOLD_ENABLE, enable & ~PON_RESET_ENABLE))
+    goto restore_enable;
+  recovery_reset_delay(counter_hz);
+  stage = 3U;
+  if (!pon_write_verified(ch, PON_PS_HOLD_TYPE, (type & ~0xFU) | PON_HARD_RESET))
+    goto restore_type;
+  stage = 4U;
+  if (!pon_write_verified(ch, PON_RESTART_REASON, (reason & 3U) | PON_RECOVERY))
+    goto restore_reason;
+  stage = 5U;
+  if (!pon_write_verified(ch, PON_PS_HOLD_ENABLE, enable | PON_RESET_ENABLE))
+    goto restore_reason;
+
+  uint32_t old_imem = mmio_read(IMEM_RESTART_REASON);
+  mmio_write(IMEM_RESTART_REASON, IMEM_RECOVERY);
+  dsb_sy();
+  stage = 6U;
+  if (mmio_read(IMEM_RESTART_REASON) == IMEM_RECOVERY) {
+    log_event(0x52564352U /* "RCVR" */, 0, ch, 0, 0);
+    mmio_write(PS_HOLD, 0);
+    dsb_sy();
+    /* A successful reset takes the CPU offline. */
+    stage = 7U;
+    for (uint32_t i = 0U; i < 200U; i++)
+      recovery_reset_delay(counter_hz);
+  }
+  mmio_write(IMEM_RESTART_REASON, old_imem);
+restore_reason:
+  if (pon_write_verified(ch, PON_RESTART_REASON, reason))
+    restored |= 1U;
+restore_type:
+  if (pon_write_verified(ch, PON_PS_HOLD_ENABLE, enable & ~PON_RESET_ENABLE)) {
+    recovery_reset_delay(counter_hz);
+    if (pon_write_verified(ch, PON_PS_HOLD_TYPE, type))
+      restored |= 2U;
+  }
+restore_enable:
+  if (pon_write_verified(ch, PON_PS_HOLD_ENABLE, enable))
+    restored |= 4U;
+failed:
+  log_event(0x52564352U /* "RCVR" */, stage, ch, restored, 0);
 }
 
 static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
@@ -562,7 +666,8 @@ static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
   uint8_t cur = 0U;
   if ((mmio_read(TLMM_BASE + GPIO_VOL_UP * 0x1000U + 4U) & 1U) == 0U)
     cur |= 1U;
-  if ((spmi_read_pon_rt_sts(spmi_ch) & 2U) != 0U)
+  uint8_t pon_status;
+  if (spmi_pon_transfer(spmi_ch, 0x10U, &pon_status, 0) && (pon_status & 2U))
     cur |= 2U;
   if ((mmio_read(TLMM_BASE + GPIO_HOME * 0x1000U + 4U) & 1U) == 0U)
     cur |= 4U;
@@ -679,7 +784,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         for (volatile uint32_t d = 0x10000U; d > 0U; d--) {}
       }
     } else {
-      usb_poll(mbox);
+      if (usb_poll(mbox))
+        reboot_recovery(spmi_ch, counter_hz);
       /* Spread a frame across USB polls. The GOP marker is published at
          ExitBootServices only for the Windows shadow-to-panel path. */
       if (kbase != 0U && lo - last_row_tick >= row_ticks &&
