@@ -31,17 +31,6 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250TOCH", 1)
         {
             Name (_HID, "IST3038")
             Name (_UID, Zero)
-            Name (_CRS, ResourceTemplate ()
-            {
-                I2cSerialBus (0x0050, ControllerInitiated, 400000,
-                              AddressingMode7Bit, "\\_SB.I2C3", 0x00,
-                              ResourceConsumer, , )
-                GpioInt (Edge, ActiveLow, Exclusive, PullUp, 0x0000,
-                         "\\_SB.GIO0", 0x00, ResourceConsumer, , ) { 65 }
-                GpioIo (Exclusive, PullDefault, 0x0000, 0x0000,
-                        IoRestrictionOutputOnly, "\\_SB.GIO0", 0x00,
-                        ResourceConsumer, , ) { 91 }
-            })
         }
     }
 }
