@@ -144,6 +144,54 @@ def read_ramlog(dev, base: int):
     return seq, mem_read(dev, base + 16, head).decode("utf-8", errors="replace")
 
 
+def dump_sdcc_commands(dev):
+    base = 0xD8010000
+    header = struct.unpack("<8I", mem_read(dev, base, 32))
+    magic, count, hz, full, caps, caps2, gcc, _ = header
+    if magic != 0x5344434D or not count or not hz:
+        print("No SDHCI command trace recorded.")
+        return
+    if count > 256:
+        raise SystemExit(f"Invalid SDHCI trace entry count: {count}")
+
+    nominal_mhz = (caps >> 8) & 0xFF
+    print(f"caps=0x{caps:08X} caps2=0x{caps2:08X} gcc=0x{gcc:08X} "
+          f"advertised_base={nominal_mhz} MHz")
+    raw = mem_read(dev, base + 32, count * 64)
+    first, = struct.unpack_from("<I", raw)
+    previous_command = None
+    dma_modes = ("SDMA", "ADMA1", "ADMA2-32", "ADMA2-64")
+    for (tick, block, arg, command, r0, r1, r2, r3, present, host, clock,
+         irq, enable, signal, adma, auto_host2) in struct.iter_unpack("<16I", raw):
+        ms = ((tick - first) & 0xFFFFFFFF) * 1000 / hz
+        flags = command >> 16
+        cmd = (flags >> 8) & 0x3F
+        transfer = command & 0xFFFF
+        size = block & 0xFFF
+        mode = "no-data"
+        if flags & 0x20:
+            mode = dma_modes[(host >> 3) & 3] if transfer & 1 else "PIO"
+        annotation = ""
+        key = (flags, arg, transfer, block)
+        if cmd == 8 and key != previous_command:
+            if flags & 0x20 and arg == 0 and size == 512 and transfer & 0x10:
+                annotation = " MMC SEND_EXT_CSD"
+            elif not flags & 0x20 and arg & 0xFF == 0xAA:
+                annotation = " SD SEND_IF_COND"
+        previous_command = key
+        print(
+            f"{ms:10.3f} ms  CMD{cmd:02} flags=0x{flags & 0xFF:02X} "
+            f"arg=0x{arg:08X} block={size}x{block >> 16} "
+            f"xfer=0x{transfer:04X} {mode}{annotation}\n"
+            f"  rsp={r0:08X}/{r1:08X}/{r2:08X}/{r3:08X} "
+            f"present={present:08X} irq={irq:08X} enable={enable:08X} signal={signal:08X}\n"
+            f"  host={host:08X} host2={auto_host2 >> 16:04X} "
+            f"clock={clock:08X} adma_err={adma & 0xFF:02X} auto_cmd_err={auto_host2 & 0xFFFF:04X}"
+        )
+    if full:
+        print("SDHCI command trace reached its 256-entry limit.")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--vid", type=lambda x: int(x, 0), default=VID)
@@ -177,6 +225,7 @@ def main() -> None:
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
     sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
     sub.add_parser("cpu1-sdcc-trace", help="dump passive SDCC handoff register changes")
+    sub.add_parser("cpu1-sdcc-commands", help="dump sampled Windows SDHCI command and error status")
 
     cb = sub.add_parser("cpu1-bugcheck", help="read captured KeBugCheckEx context at kbase+0x1DF780")
     cb.add_argument("kbase", type=lambda x: int(x, 0))
@@ -313,6 +362,8 @@ def main() -> None:
                 )
             if count == 64:
                 print("SDCC trace reached its 64-entry limit.")
+    elif a.action == "cpu1-sdcc-commands":
+        dump_sdcc_commands(dev)
     elif a.action == "cpu1-bugcheck":
         vals = struct.unpack("<12I", mem_read(dev, a.kbase + 0x1DF780, 48))
         print(

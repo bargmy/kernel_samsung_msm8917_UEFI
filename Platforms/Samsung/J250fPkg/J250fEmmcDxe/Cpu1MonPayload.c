@@ -146,6 +146,7 @@ typedef struct {
 
 void cpu1_main(volatile CPU1_MAILBOX *mbox);
 int cpu1_service_sdcc_power(uint32_t counter_hz);
+void cpu1_trace_sdcc_commands(uint32_t tick, uint32_t counter_hz);
 
 __attribute__((section(".text.entry"), naked))
 void _start(volatile CPU1_MAILBOX *mbox) {
@@ -637,6 +638,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     kbase = mbox->KernelBase;
     if (kbase != 0U) {
       trace_sdcc(lo, counter_hz, 0);
+      if (mmio_read(J250F_SDCC_POWER_ARM) != 0U)
+        cpu1_trace_sdcc_commands(lo, counter_hz);
       if (lo - last_sdcc_tick >= counter_hz / 25000U &&
           mmio_read(J250F_SDCC_POWER_ARM) == 1U) {
         last_sdcc_tick = lo;
