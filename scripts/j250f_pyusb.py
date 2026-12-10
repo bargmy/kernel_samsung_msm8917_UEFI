@@ -241,6 +241,7 @@ def main() -> None:
     sub.add_parser("cpu1-sdcc-commands", help="dump sampled Windows SDHCI command and error status")
 
     cb = sub.add_parser("cpu1-bugcheck", help="read captured KeBugCheckEx context at kbase+0x1DF780")
+    cb.add_argument("--translations", action="store_true", help="show IRP and stack PAR from diagnostic firmware")
     cb.add_argument("kbase", type=lambda x: int(x, 0))
 
     cp = sub.add_parser("cpu1-peek", help="read 32-bit word via CPU1 monitor")
@@ -395,12 +396,16 @@ def main() -> None:
     elif a.action == "cpu1-sdcc-commands":
         dump_sdcc_commands(dev)
     elif a.action == "cpu1-bugcheck":
-        vals = struct.unpack("<12I", mem_read(dev, a.kbase + 0x1DF780, 48))
+        record = mem_read(dev, a.kbase + 0x1DF780, 56 if a.translations else 48)
+        vals = struct.unpack_from("<12I", record)
         print(
             f"code=0x{vals[0]:08x} args={vals[1]:08x},{vals[2]:08x},{vals[3]:08x},{vals[4]:08x}\n"
             f"lr={vals[5]:08x} sp={vals[6]:08x} cpsr={vals[7]:08x}\n"
             f"dfsr={vals[8]:08x} dfar={vals[9]:08x} ifsr={vals[10]:08x} ifar={vals[11]:08x}"
         )
+        if a.translations:
+            irp_par, stack_par = struct.unpack_from("<2I", record, 48)
+            print(f"irp_par=0x{irp_par:08x} stack_par=0x{stack_par:08x}")
     elif a.action == "shell":
         while True:
             try:
