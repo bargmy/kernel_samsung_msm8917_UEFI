@@ -4,6 +4,7 @@
   SPDX-License-Identifier: BSD-2-Clause
 **/
 #include <Uefi.h>
+#include <Uefi/UefiGpt.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
@@ -22,6 +23,7 @@ extern VOID EFIAPI J250fGopDiagRecord(
 
 #include "J250fLkPlatform.h"
 extern EFI_STATUS EFIAPI J250fLogBoardWrite(EFI_LBA Lba, CONST VOID *Buffer);
+extern EFI_STATUS EFIAPI J250fGptBoardWrite(EFI_LBA Lba, CONST VOID *Buffer);
 #include "J250fPowerProtocol.h"
 #include <Library/IoLib.h>
 #include "J250fUsbGadget.h"
@@ -165,104 +167,131 @@ static EFI_STATUS EFIAPI LkFlush (IN EFI_BLOCK_IO_PROTOCOL *This) {
   return mDisk.Media.MediaPresent ? EFI_SUCCESS : EFI_NO_MEDIA;
 }
 
+#define J250F_GPT_ENTRIES 128
+#define J250F_GPT_BLOCKS (J250F_GPT_ENTRIES * sizeof(EFI_PARTITION_ENTRY) / J250F_LK_SECTOR_BYTES)
+#define J250F_GPT_TARGET_BLOCK (45 * sizeof(EFI_PARTITION_ENTRY) / J250F_LK_SECTOR_BYTES)
+
+typedef struct {
+  UINT8 HeaderBlock[J250F_LK_SECTOR_BYTES];
+  EFI_PARTITION_ENTRY Entries[J250F_GPT_ENTRIES];
+  BOOLEAN Changed;
+} J250F_WINDOWS_GPT;
+
 STATIC EFI_STATUS
-J250fPatchWindowsGpt(VOID) {
-  STATIC CONST UINT8 EspGuid[16] = {
-    0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
-    0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B
+J250fPrepareWindowsGpt(J250F_WINDOWS_GPT *Table, EFI_LBA HeaderLba, EFI_LBA OtherLba) {
+  STATIC CONST struct {
+    UINTN Slot;
+    CONST CHAR16 *Name;
+    EFI_GUID SamsungType;
+    EFI_GUID WindowsType;
+  } Targets[] = {
+    {45, L"cache", {0x5594c694, 0xc871, 0x4b5f, {0x90,0xb1,0x69,0x0a,0x6f,0x68,0xe0,0xf7}},
+                   {0xc12a7328, 0xf81f, 0x11d2, {0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b}}},
+    {47, L"userdata", {0x1b81e7e6, 0xf50d, 0x419b, {0xa7,0x39,0x2a,0xee,0xf8,0xda,0x33,0x35}},
+                      {0xebd0a0a2, 0xb9e5, 0x4433, {0x87,0xc0,0x68,0xb6,0xb7,0x26,0x99,0xc7}}}
   };
-  STATIC CONST UINT8 MsDataGuid[16] = {
-    0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
-    0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7
-  };
-  UINT8 *Buf;
-  UINT8 *Hdr;
-  UINT8 *Ents;
-  UINT8 BakHdr[512];
-  UINT32 HdrSize, HdrCrc, NumEnts, EntSize, EntCrc, CalcCrc;
-  UINT64 EntStartLba, BakLba, BakEntLba;
+  EFI_PARTITION_TABLE_HEADER *Header = (VOID *)Table->HeaderBlock;
+  UINT32 Expected, Crc;
+  UINTN Index;
   EFI_STATUS Status;
 
-  Status = gBS->AllocatePool(EfiBootServicesData, 33 * 512, (VOID **)&Buf);
-  if (EFI_ERROR(Status) || Buf == NULL) return EFI_OUT_OF_RESOURCES;
+  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, HeaderLba, 1, Header);
+  if (EFI_ERROR(Status)) return Status;
+  if (Header->Header.Signature != EFI_PTAB_HEADER_ID ||
+      Header->Header.HeaderSize < sizeof(*Header) ||
+      Header->Header.HeaderSize > sizeof(Table->HeaderBlock) ||
+      Header->MyLBA != HeaderLba || Header->AlternateLBA != OtherLba ||
+      Header->NumberOfPartitionEntries != J250F_GPT_ENTRIES ||
+      Header->SizeOfPartitionEntry != sizeof(EFI_PARTITION_ENTRY) ||
+      Header->FirstUsableLBA > Header->LastUsableLBA ||
+      Header->FirstUsableLBA < 2 + J250F_GPT_BLOCKS ||
+      Header->LastUsableLBA >= mDisk.Media.LastBlock - J250F_GPT_BLOCKS ||
+      Header->PartitionEntryLBA != (HeaderLba == 1 ? 2 : HeaderLba - J250F_GPT_BLOCKS))
+    return EFI_VOLUME_CORRUPTED;
 
-  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, 1, 33, Buf);
+  Expected = Header->Header.CRC32;
+  Header->Header.CRC32 = 0;
+  Status = gBS->CalculateCrc32(Header, Header->Header.HeaderSize, &Crc);
+  Header->Header.CRC32 = Expected;
+  if (EFI_ERROR(Status)) return Status;
+  if (Crc != Expected) return EFI_CRC_ERROR;
+
+  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, Header->PartitionEntryLBA,
+                               J250F_GPT_BLOCKS, Table->Entries);
+  if (EFI_ERROR(Status)) return Status;
+  Status = gBS->CalculateCrc32(Table->Entries, sizeof(Table->Entries), &Crc);
+  if (EFI_ERROR(Status)) return Status;
+  if (Crc != Header->PartitionEntryArrayCRC32) return EFI_CRC_ERROR;
+
+  Table->Changed = FALSE;
+  for (Index = 0; Index < ARRAY_SIZE(Targets); Index++) {
+    EFI_PARTITION_ENTRY *Entry = &Table->Entries[Targets[Index].Slot];
+    if (CompareMem(Entry->PartitionName, Targets[Index].Name,
+                   StrSize(Targets[Index].Name)) != 0 ||
+        Entry->StartingLBA < Header->FirstUsableLBA ||
+        Entry->EndingLBA > Header->LastUsableLBA ||
+        Entry->StartingLBA > Entry->EndingLBA)
+      return EFI_VOLUME_CORRUPTED;
+    if (CompareMem(&Entry->PartitionTypeGUID, &Targets[Index].WindowsType, sizeof(EFI_GUID)) == 0)
+      continue;
+    if (CompareMem(&Entry->PartitionTypeGUID, &Targets[Index].SamsungType, sizeof(EFI_GUID)) != 0)
+      return EFI_UNSUPPORTED;
+    CopyMem(&Entry->PartitionTypeGUID, &Targets[Index].WindowsType, sizeof(EFI_GUID));
+    Table->Changed = TRUE;
+  }
+  if (!Table->Changed) return EFI_SUCCESS;
+
+  Status = gBS->CalculateCrc32(Table->Entries, sizeof(Table->Entries), &Crc);
+  if (EFI_ERROR(Status)) return Status;
+  Header->PartitionEntryArrayCRC32 = Crc;
+  Header->Header.CRC32 = 0;
+  Status = gBS->CalculateCrc32(Header, Header->Header.HeaderSize, &Crc);
+  if (EFI_ERROR(Status)) return Status;
+  Header->Header.CRC32 = Crc;
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS
+J250fWriteWindowsGpt(CONST J250F_WINDOWS_GPT *Table) {
+  CONST EFI_PARTITION_TABLE_HEADER *Header = (CONST VOID *)Table->HeaderBlock;
+  CONST UINT8 *Sector = (CONST UINT8 *)Table->Entries + J250F_GPT_TARGET_BLOCK * J250F_LK_SECTOR_BYTES;
+  EFI_STATUS Status;
+
+  if (!Table->Changed) return EFI_SUCCESS;
+  Status = J250fGptBoardWrite(Header->PartitionEntryLBA + J250F_GPT_TARGET_BLOCK, Sector);
+  if (EFI_ERROR(Status)) return Status;
+  return J250fGptBoardWrite(Header->MyLBA, Table->HeaderBlock);
+}
+
+STATIC EFI_STATUS
+J250fPatchWindowsGpt(VOID) {
+  J250F_WINDOWS_GPT *Tables;
+  EFI_PARTITION_TABLE_HEADER *Primary, *Backup;
+  EFI_LBA LastLba = mDisk.Media.LastBlock;
+  EFI_STATUS Status;
+
+  if (LastLba <= 2 * J250F_GPT_BLOCKS + 2) return EFI_UNSUPPORTED;
+  Status = gBS->AllocatePool(EfiBootServicesData, 2 * sizeof(*Tables), (VOID **)&Tables);
+  if (EFI_ERROR(Status)) return Status;
+  Status = J250fPrepareWindowsGpt(&Tables[0], 1, LastLba);
+  if (EFI_ERROR(Status)) goto Done;
+  Status = J250fPrepareWindowsGpt(&Tables[1], LastLba, 1);
   if (EFI_ERROR(Status)) goto Done;
 
-  Hdr = Buf;
-  Ents = Buf + 512;
-  if (ReadUnaligned64((CONST UINT64 *)Hdr) != 0x5452415020494645ULL) {
+  Primary = (VOID *)Tables[0].HeaderBlock;
+  Backup = (VOID *)Tables[1].HeaderBlock;
+  if (Primary->FirstUsableLBA != Backup->FirstUsableLBA ||
+      Primary->LastUsableLBA != Backup->LastUsableLBA ||
+      CompareMem(&Primary->DiskGUID, &Backup->DiskGUID, sizeof(EFI_GUID)) != 0 ||
+      CompareMem(Tables[0].Entries, Tables[1].Entries, sizeof(Tables[0].Entries)) != 0) {
     Status = EFI_VOLUME_CORRUPTED;
     goto Done;
   }
-  HdrSize = ReadUnaligned32((CONST UINT32 *)(Hdr + 12));
-  HdrCrc = ReadUnaligned32((CONST UINT32 *)(Hdr + 16));
-  BakLba = ReadUnaligned64((CONST UINT64 *)(Hdr + 32));
-  EntStartLba = ReadUnaligned64((CONST UINT64 *)(Hdr + 72));
-  NumEnts = ReadUnaligned32((CONST UINT32 *)(Hdr + 80));
-  EntSize = ReadUnaligned32((CONST UINT32 *)(Hdr + 84));
-  EntCrc = ReadUnaligned32((CONST UINT32 *)(Hdr + 88));
-
-  if (HdrSize < 92 || HdrSize > 512 || EntStartLba != 2 ||
-      NumEnts < 48 || NumEnts > 128 || EntSize != 128 ||
-      BakLba >= mDisk.Lk.NumberOfBlocks) {
-    Status = EFI_UNSUPPORTED;
-    goto Done;
-  }
-
-  WriteUnaligned32((UINT32 *)(Hdr + 16), 0);
-  Status = gBS->CalculateCrc32(Hdr, HdrSize, &CalcCrc);
-  if (EFI_ERROR(Status) || CalcCrc != HdrCrc) {
-    Status = EFI_CRC_ERROR;
-    goto Done;
-  }
-  Status = gBS->CalculateCrc32(Ents, NumEnts * EntSize, &CalcCrc);
-  if (EFI_ERROR(Status) || CalcCrc != EntCrc) {
-    Status = EFI_CRC_ERROR;
-    goto Done;
-  }
-
-  if (CompareMem(Ents + 45 * 128, EspGuid, 16) == 0 &&
-      CompareMem(Ents + 47 * 128, MsDataGuid, 16) == 0) {
-    Status = EFI_SUCCESS;
-    goto Done;
-  }
-
-  CopyMem(Ents + 45 * 128, EspGuid, 16);
-  CopyMem(Ents + 47 * 128, MsDataGuid, 16);
-
-  Status = gBS->CalculateCrc32(Ents, NumEnts * EntSize, &EntCrc);
-  if (EFI_ERROR(Status)) goto Done;
-  WriteUnaligned32((UINT32 *)(Hdr + 88), EntCrc);
-  WriteUnaligned32((UINT32 *)(Hdr + 16), 0);
-  Status = gBS->CalculateCrc32(Hdr, HdrSize, &HdrCrc);
-  if (EFI_ERROR(Status)) goto Done;
-  WriteUnaligned32((UINT32 *)(Hdr + 16), HdrCrc);
-
-  Status = J250fLogBoardWrite(2 + 11, Ents + 11 * 512);
-  if (EFI_ERROR(Status)) goto Done;
-  Status = J250fLogBoardWrite(1, Hdr);
-  if (EFI_ERROR(Status)) goto Done;
-
-  Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, BakLba, 1, BakHdr);
-  if (EFI_ERROR(Status)) goto Done;
-  if (ReadUnaligned64((CONST UINT64 *)BakHdr) == 0x5452415020494645ULL &&
-      ReadUnaligned32((CONST UINT32 *)(BakHdr + 12)) == HdrSize) {
-    BakEntLba = ReadUnaligned64((CONST UINT64 *)(BakHdr + 72));
-    if (BakEntLba + 11 < BakLba) {
-      WriteUnaligned32((UINT32 *)(BakHdr + 88), EntCrc);
-      WriteUnaligned32((UINT32 *)(BakHdr + 16), 0);
-      Status = gBS->CalculateCrc32(BakHdr, HdrSize, &HdrCrc);
-      if (!EFI_ERROR(Status)) {
-        WriteUnaligned32((UINT32 *)(BakHdr + 16), HdrCrc);
-        (VOID)J250fLogBoardWrite(BakEntLba + 11, Ents + 11 * 512);
-        (VOID)J250fLogBoardWrite(BakLba, BakHdr);
-      }
-    }
-  }
+  Status = J250fWriteWindowsGpt(&Tables[1]);
+  if (!EFI_ERROR(Status)) Status = J250fWriteWindowsGpt(&Tables[0]);
 
 Done:
-  gBS->FreePool(Buf);
+  gBS->FreePool(Tables);
   return Status;
 }
 
