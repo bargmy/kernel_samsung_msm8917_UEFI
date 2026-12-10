@@ -13,7 +13,11 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#if defined(J250F_EMMC_QCOM) && J250F_EMMC_QCOM
+#include "J250fEmmcQcomAml.h"
+#else
 #include "J250fEmmcAml.h"
+#endif
 #include "J250fTouchAml.h"
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT

@@ -226,9 +226,9 @@ J250fCpu1MonStart (
   LogLine (Text, Len);
 }
 
-VOID EFIAPI J250fCpu1MonArmSdccPower (VOID)
+VOID EFIAPI J250fCpu1MonArmSdccTrace (IN BOOLEAN ServicePower)
 {
-  *(volatile UINT32 *)(UINTN)J250F_SDCC_POWER_ARM = 1U;
+  *(volatile UINT32 *)(UINTN)J250F_SDCC_POWER_ARM = ServicePower ? 1U : 2U;
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_SDCC_POWER_ARM, sizeof (UINT32));
 }
 

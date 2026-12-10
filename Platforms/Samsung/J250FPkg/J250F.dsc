@@ -31,6 +31,8 @@
   USE_UART                       = 0
   DEFINE J250F_REMOTE_INPUT      = 0
   DEFINE J250F_USB_HOST          = 1
+  # DEBUG-only Qualcomm SDCC experiment. Set to 0 for generic PNP0D40.
+  DEFINE J250F_EMMC_QCOM         = 1
   # Mu's compositor consumes/hides the real GOP and assumes a linear 32-bit
   # framebuffer. This platform still falls back to PixelBltOnly, so keep its
   # real GOP available for GraphicsConsole rather than publishing a duplicate.
@@ -44,7 +46,7 @@
   *_*_*_CC_FLAGS = -DDISPLAY_USES_RGBA=$(DISPLAY_USES_RGBA)
   # ADB RAM applications are explicitly permitted in this development build.
   # RELEASE and image loads with a device path retain normal verification.
-  DEBUG_*_*_CC_FLAGS = -DJ250F_ADB_RAM_EXECUTION=1
+  DEBUG_*_*_CC_FLAGS = -DJ250F_ADB_RAM_EXECUTION=1 -DJ250F_EMMC_QCOM=$(J250F_EMMC_QCOM)
 
 [LibraryClasses.common]
   J250fGopSupportLib|J250fPkg/J250fGopDxe/J250fGopSupportLib.inf

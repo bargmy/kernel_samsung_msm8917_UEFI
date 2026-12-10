@@ -57,7 +57,7 @@ extern BOOLEAN EFIAPI J250fLogSuppressPanel(BOOLEAN Suppress);
 #if defined(J250F_ADB_RAM_EXECUTION)
 extern BOOLEAN EFIAPI J250fLkRuntimePowerReady(VOID);
 extern BOOLEAN EFIAPI J250fIsoIsOfflineSdccProbe(VOID);
-extern VOID EFIAPI J250fCpu1MonArmSdccPower(VOID);
+extern VOID EFIAPI J250fCpu1MonArmSdccTrace(IN BOOLEAN ServicePower);
 #endif
 
 STATIC VOID PollUsbSafe(VOID) {
@@ -186,7 +186,8 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
 #if defined(J250F_ADB_RAM_EXECUTION)
-  BOOLEAN ArmSdccPower = FALSE;
+  BOOLEAN ArmSdccTrace = FALSE;
+  BOOLEAN ServiceSdccPower = FALSE;
 #endif
   J250fPyUsbRecordEbsAttempt();
   if (Trace) {
@@ -206,8 +207,15 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     }
     if (KernelBase != 0) {
 #if defined(J250F_ADB_RAM_EXECUTION)
-      ArmSdccPower = J250fIsoIsOfflineSdccProbe() && J250fLkRuntimePowerReady();
-      HANDOFF_MESSAGE("[SDCC] post-EBS power service armed on success: %u\r\n", ArmSdccPower);
+#if defined(J250F_EMMC_QCOM) && J250F_EMMC_QCOM
+      // QCOM2466 sdbus writes CORE_PWRCTL_CTL itself.
+      ArmSdccTrace = J250fIsoIsOfflineSdccProbe();
+      HANDOFF_MESSAGE("[SDCC] QCOM2466 profile, passive trace armed on success: %u\r\n", ArmSdccTrace);
+#else
+      ServiceSdccPower = J250fIsoIsOfflineSdccProbe() && J250fLkRuntimePowerReady();
+      ArmSdccTrace = ServiceSdccPower;
+      HANDOFF_MESSAGE("[SDCC] post-EBS power service armed on success: %u\r\n", ServiceSdccPower);
+#endif
 #endif
       J250fCpu1MonSetKernelBase(KernelBase);
       J250fCpu1MonPatchBugCheck(KernelBase);
@@ -230,8 +238,8 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   }
   Status = mExit(Image, MapKey);
 #if defined(J250F_ADB_RAM_EXECUTION)
-  if (!EFI_ERROR(Status) && ArmSdccPower)
-    J250fCpu1MonArmSdccPower();
+  if (!EFI_ERROR(Status) && ArmSdccTrace)
+    J250fCpu1MonArmSdccTrace(ServiceSdccPower);
 #endif
   if (Trace) {
     J250fRamLogExitState(EFI_ERROR(Status) ? J250F_EXIT_FAILED : J250F_EXIT_RETURNED);

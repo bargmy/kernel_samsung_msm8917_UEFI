@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
-// MSM8917 SDCC1 eMMC controller (PNP0D40) for Windows RT 8.1 sdbus.sys.
+// MSM8917 SDCC1 eMMC controller for Windows RT 8.1 sdbus.sys.
 DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250EMMC", 1)
 {
     Scope (\_SB)
     {
         Device (SDC1)
         {
-            // Test direct matching against the inbox ARM32 sdbus.inf.
+#ifdef J250F_EMMC_QCOM
+            Name (_HID, "QCOM2466")
+            Name (_CID, "ACPIQCOM2466")
+#else
             Name (_HID, EisaId ("PNP0D40"))
+#endif
             Name (_STA, 0x0F)
             Name (_UID, Zero)
             Name (_CCA, Zero)
