@@ -218,7 +218,7 @@ enum j250f_view_status j250f_view_init(
         const struct allowed_partition *part = &allowed[i];
         uint8_t *entry = entries + i * ENTRY_SIZE;
         const uint8_t *original = primary_entries + (part->number - 1U) * ENTRY_SIZE;
-        copy_bytes(entry, basic_data_type, sizeof(basic_data_type));
+        copy_bytes(entry, i == 0 ? esp_type : basic_data_type, sizeof(basic_data_type));
         copy_bytes(entry + 16, original + 16, 16);
         put_le(entry + 32, part->virtual_first, 8);
         put_le(entry + 40, part->virtual_first + part->sectors - 1U, 8);
