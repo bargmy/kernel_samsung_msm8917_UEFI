@@ -176,6 +176,7 @@ def main() -> None:
 
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
     sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
+    sub.add_parser("cpu1-sdcc-trace", help="dump passive SDCC handoff register changes")
 
     cb = sub.add_parser("cpu1-bugcheck", help="read captured KeBugCheckEx context at kbase+0x1DF780")
     cb.add_argument("kbase", type=lambda x: int(x, 0))
@@ -289,6 +290,29 @@ def main() -> None:
                     t, tag, a0, a1, a2, a3 = struct.unpack("<6I", raw[i * 24:(i + 1) * 24])
                     tag_s = tag.to_bytes(4, "little").decode("ascii", errors="replace")
                     print(f"[CPU1LOG] #{i} t=0x{t:08x} {tag_s} a0={a0:08x} a1={a1:08x} a2={a2:08x} a3={a3:08x}")
+    elif a.action == "cpu1-sdcc-trace":
+        trace_base = 0xD8001200
+        magic, count, hz, _ = struct.unpack("<4I", mem_read(dev, trace_base, 16))
+        if magic != 0x53444343 or not count or not hz:
+            print("No SDCC handoff trace recorded.")
+        elif count > 64:
+            raise SystemExit(f"Invalid SDCC trace entry count: {count}")
+        else:
+            raw = mem_read(dev, trace_base + 16, count * 16)
+            first, = struct.unpack_from("<I", raw)
+            for tick, power, clock, signal in struct.iter_unpack("<4I", raw):
+                ms = ((tick - first) & 0xFFFFFFFF) * 1000 / hz
+                if not power & (1 << 31):
+                    print(f"{ms:10.3f} ms  AHB clock gated")
+                    continue
+                print(
+                    f"{ms:10.3f} ms  request=0x{power & 0xF:X} "
+                    f"ack=0x{(power >> 4) & 0xF:X} slot_power=0x{(power >> 8) & 0xFF:02X} "
+                    f"clock=0x{clock & 0xFFFF:04X} reset=0x{clock >> 24:02X} "
+                    f"irq_signal=0x{signal:08X}"
+                )
+            if count == 64:
+                print("SDCC trace reached its 64-entry limit.")
     elif a.action == "cpu1-bugcheck":
         vals = struct.unpack("<12I", mem_read(dev, a.kbase + 0x1DF780, 48))
         print(

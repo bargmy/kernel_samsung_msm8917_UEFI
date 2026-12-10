@@ -5,6 +5,8 @@
 **/
 #include "J250fCpu1Mon.h"
 #include "J250fCpu1MonPayload.h"
+#include "J250fSdccTrace.h"
+
 #include <J250fRamLog.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -15,6 +17,10 @@
 
 STATIC_ASSERT(sizeof(mCpu1Payload) <= J250F_CPU1_MAILBOX_BASE - J250F_CPU1_CODE_BASE,
               "CPU1 payload overlaps the mailbox");
+STATIC_ASSERT(J250F_SDCC_TRACE_BASE >= J250F_CPU1_CRASH_BASE + sizeof(J250F_CPU1_CRASH_RECORD),
+              "SDCC trace overlaps CPU1 crash record");
+STATIC_ASSERT(J250F_SDCC_TRACE_BASE + J250F_SDCC_TRACE_SIZE <= J250F_CPU1_LOG_BASE,
+              "SDCC trace overlaps CPU1 event log");
 
 #define PSCI_VERSION_SMC32       0x84000000U
 #define PSCI_CPU_ON_SMC32        0x84000003U
@@ -164,6 +170,7 @@ J250fCpu1MonStart (
   CopyMem ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, mCpu1Payload, sizeof (mCpu1Payload));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
+  ZeroMem ((VOID *)(UINTN)J250F_SDCC_TRACE_BASE, J250F_SDCC_TRACE_SIZE);
   ZeroMem ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
   Mbox->UsbHandoff = 0U;
@@ -173,6 +180,7 @@ J250fCpu1MonStart (
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CODE_BASE, sizeof (mCpu1Payload));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_MAILBOX_BASE, sizeof (J250F_CPU1_MAILBOX));
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_CRASH_BASE, sizeof (J250F_CPU1_CRASH_RECORD));
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_SDCC_TRACE_BASE, J250F_SDCC_TRACE_SIZE);
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)J250F_CPU1_LOG_BASE, sizeof (J250F_CPU1_LOG));
 
   ZeroMem (&Smc, sizeof (Smc));

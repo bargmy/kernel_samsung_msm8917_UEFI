@@ -6,6 +6,7 @@
 **/
 #include <stdint.h>
 #include <Protocol/J250fFrameBuffer.h>
+#include "J250fSdccTrace.h"
 
 #define CPU1_MAILBOX_MAGIC 0x43505531U /* "CPU1" */
 #define CPU1_CRASH_BASE    0xD8001100U
@@ -164,6 +165,39 @@ static inline void mmio_write(uint32_t addr, uint32_t val) {
 
 static inline void dsb_sy(void) {
   __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void trace_sdcc(uint32_t now, uint32_t counter_hz) {
+  volatile uint32_t *trace = (volatile uint32_t *)J250F_SDCC_TRACE_BASE;
+  uint32_t count = trace[1];
+  uint32_t power = 0, clock = 0, signal = 0;
+  static uint32_t next;
+
+  if ((int32_t)(now - next) < 0 && count != 0)
+    return;
+  next = now + counter_hz / 1000U;
+  if (count >= J250F_SDCC_TRACE_MAX)
+    return;
+
+  /* Do not touch the SDCC register windows while the AHB branch is gated. */
+  if (!(mmio_read(0x0184201CU) & (1U << 31))) {
+    power = (1U << 31) | (mmio_read(0x078240DCU) & 0xFU)
+          | ((mmio_read(0x078240E8U) & 0xFU) << 4)
+          | (mmio_read(0x07824928U) & 0xFF00U);
+    clock = mmio_read(0x0782492CU);
+    signal = mmio_read(0x07824938U);
+  }
+  volatile uint32_t *entry = trace + 4 + count * 4U;
+  if (count && entry[-3] == power && entry[-2] == clock && entry[-1] == signal)
+    return;
+  entry[0] = now;
+  entry[1] = power;
+  entry[2] = clock;
+  entry[3] = signal;
+  trace[2] = counter_hz;
+  dsb_sy();
+  trace[1] = count + 1U;
+  trace[0] = J250F_SDCC_TRACE_MAGIC;
 }
 
 static void display_scanline(uint32_t row) {
@@ -555,6 +589,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_kticks = 0xFFFFFFFFU;
   uint32_t last_kproc = 0xFFFFFFFFU;
   uint32_t row_ticks;
+  uint32_t counter_hz;
   uint32_t btn_ticks;
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
@@ -574,6 +609,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
   mbox->Sctlr = v;
   __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(v));
+  counter_hz = v;
   row_ticks = v / (5U * J250F_SHADOW_HEIGHT);
   btn_ticks = v / 50U;
   spmi_ch = spmi_find_pon_channel();
@@ -598,6 +634,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     }
     kbase = mbox->KernelBase;
     if (kbase != 0U) {
+      trace_sdcc(lo, counter_hz);
       uint32_t kbug = mmio_read(kbase + WIN81_BUGCHECK_RVA);
       uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + WIN81_KE_NUMBER_PROCESSORS_RVA);
       uint32_t kticks = mmio_read(kbase + WIN81_KE_TICK_COUNT_RVA);

@@ -35,7 +35,7 @@ def main():
         obj, elf, binary = (temp / f"cpu1.{extension}" for extension in ("o", "elf", "bin"))
         linker_script.write_text(LINKER_SCRIPT, encoding="ascii")
         run("clang", "--target=armv7-none-eabi", "-mcpu=cortex-a53", "-marm",
-            "-Os", "-ffreestanding", "-fno-builtin", "-fno-unwind-tables",
+            "-Oz", "-ffreestanding", "-fno-builtin", "-fno-unwind-tables",
             "-fno-asynchronous-unwind-tables", "-I", INCLUDES, "-c",
             PACKAGE / "Cpu1MonPayload.c", "-o", obj)
         run("ld.lld", "-T", linker_script, obj, "-o", elf)
