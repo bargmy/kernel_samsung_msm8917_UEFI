@@ -183,8 +183,8 @@ J250fPatchWindowsGpt(VOID) {
   UINT64 EntStartLba, BakLba, BakEntLba;
   EFI_STATUS Status;
 
-  Buf = AllocatePool(33 * 512);
-  if (Buf == NULL) return EFI_OUT_OF_RESOURCES;
+  Status = gBS->AllocatePool(EfiBootServicesData, 33 * 512, (VOID **)&Buf);
+  if (EFI_ERROR(Status) || Buf == NULL) return EFI_OUT_OF_RESOURCES;
 
   Status = mDisk.Lk.ReadBlocks(mDisk.Lk.Device, 1, 33, Buf);
   if (EFI_ERROR(Status)) goto Done;
@@ -262,7 +262,7 @@ J250fPatchWindowsGpt(VOID) {
   }
 
 Done:
-  FreePool(Buf);
+  gBS->FreePool(Buf);
   return Status;
 }
 
