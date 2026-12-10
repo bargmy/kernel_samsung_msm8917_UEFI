@@ -26,6 +26,7 @@
   J250fCpu1Mon.c
   Core/j250f_adb.c
   Core/j250f_emmc.c
+  Core/j250f_storage_view.c
   Core/j250f_board.c
 [Packages]
   ArmPkg/ArmPkg.dec

@@ -5,6 +5,7 @@
 **/
 #include <Uefi.h>
 #include <Uefi/UefiGpt.h>
+#include "Core/j250f_storage_view.h"
 #include <Guid/EventGroup.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
@@ -78,6 +79,7 @@ typedef struct {
   BOOLEAN Busy;
 } J250F_LK_PRIVATE;
 static J250F_LK_PRIVATE mDisk;
+static struct j250f_storage_view mWindowsView;
 static BOOLEAN mPublished;
 
 #define J250F_LK_SECTOR_BYTES 512
@@ -103,7 +105,7 @@ static VOID Leave (VOID) {
 EFI_STATUS EFIAPI J250fLogBackendWrite(EFI_LBA Lba, CONST VOID *Buffer) {
   EFI_STATUS Status;
   if (!mPublished) return EFI_NO_MEDIA;
-  if (Lba > mDisk.Media.LastBlock || !Buffer) return EFI_INVALID_PARAMETER;
+  if (Lba >= mDisk.Lk.NumberOfBlocks || !Buffer) return EFI_INVALID_PARAMETER;
   if (!Enter()) return EFI_NOT_READY;
   Status = J250fLogBoardWrite(Lba, Buffer);
   Leave();
@@ -129,6 +131,11 @@ static EFI_STATUS EFIAPI LkReset (
   }
   return EFI_SUCCESS;
 }
+static int ReadWindowsBacking(void *Context, uint64_t Lba, uint32_t Count, void *Buffer) {
+  J250F_LK_DISK *Disk = Context;
+  return !EFI_ERROR(Disk->ReadBlocks(Disk->Device, Lba, Count, Buffer));
+}
+
 static EFI_STATUS EFIAPI LkRead (
   IN EFI_BLOCK_IO_PROTOCOL *This, IN UINT32 MediaId, IN EFI_LBA Lba,
   IN UINTN BufferSize, OUT VOID *Buffer
@@ -149,7 +156,15 @@ static EFI_STATUS EFIAPI LkRead (
       (EFI_LBA)(Count - 1) > mDisk.Media.LastBlock - Lba)
     return EFI_INVALID_PARAMETER;
   if (!Enter ()) return EFI_NOT_READY;
-  Status = mDisk.Lk.ReadBlocks (mDisk.Lk.Device, Lba, Count, Buffer);
+  if (mWindowsView.sectors) {
+    enum j250f_view_status Result = j250f_view_read(
+      &mWindowsView, ReadWindowsBacking, &mDisk.Lk,
+      Lba * J250F_VIEW_SECTOR_SIZE, BufferSize, Buffer);
+    Status = Result == J250F_VIEW_OK ? EFI_SUCCESS :
+             Result == J250F_VIEW_IO_ERROR ? EFI_DEVICE_ERROR : EFI_INVALID_PARAMETER;
+  } else {
+    Status = mDisk.Lk.ReadBlocks (mDisk.Lk.Device, Lba, Count, Buffer);
+  }
   Leave ();
   return Status;
 }
@@ -319,6 +334,22 @@ InstallDisk(VOID) {
   mDisk.Media.BlockSize=mDisk.Lk.BlockSize;
   mDisk.Media.IoAlign=mDisk.Lk.IoAlignment;
   mDisk.Media.LastBlock=mDisk.Lk.NumberOfBlocks-1;
+  if (mDisk.Lk.NumberOfBlocks == J250F_VIEW_PHYSICAL_SECTORS && mDisk.Lk.IoAlignment == 1) {
+    UINT8 *Copies;
+    UINTN Blocks = J250F_VIEW_BACKUP_SECTORS;
+    UINTN Bytes = Blocks * J250F_VIEW_SECTOR_SIZE;
+    Status = gBS->AllocatePool(EfiBootServicesData, 2 * Bytes, (VOID **)&Copies);
+    if (!EFI_ERROR(Status)) {
+      if (!EFI_ERROR(mDisk.Lk.ReadBlocks(mDisk.Lk.Device, 1, Blocks, Copies)) &&
+          !EFI_ERROR(mDisk.Lk.ReadBlocks(mDisk.Lk.Device,
+                     mDisk.Lk.NumberOfBlocks - Blocks, Blocks, Copies + Bytes)) &&
+          j250f_view_init(&mWindowsView, mDisk.Lk.NumberOfBlocks, Copies,
+            Copies + J250F_VIEW_SECTOR_SIZE, Copies + 2 * Bytes - J250F_VIEW_SECTOR_SIZE,
+            Copies + Bytes) == J250F_VIEW_OK)
+        mDisk.Media.LastBlock = mWindowsView.sectors - 1;
+      gBS->FreePool(Copies);
+    }
+  }
   mDisk.Media.LogicalBlocksPerPhysicalBlock=1;
   mDisk.Media.OptimalTransferLengthGranularity=1;
   mDisk.Io.Revision=EFI_BLOCK_IO_PROTOCOL_REVISION3;
@@ -486,9 +517,9 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
   }
   Status=InstallDisk();
   if (!EFI_ERROR(Status) && mPublished) {
-    EFI_STATUS GptStatus = J250fPatchWindowsGpt();
+    EFI_STATUS GptStatus = mWindowsView.sectors ? EFI_SUCCESS : J250fPatchWindowsGpt();
     Len = AsciiSPrint(Text, sizeof(Text),
-      "[GPT] p46(EFI)+p48(BasicData): %r\r\n", GptStatus);
+      "[GPT] %a: %r\r\n", mWindowsView.sectors ? "synthetic Windows disk" : "physical disk", GptStatus);
     SerialPortWrite((UINT8 *)Text, Len);
     J250fRamLogWrite(Text, Len);
   }
