@@ -23,6 +23,13 @@
 #define REPORT_ADDR 0xD9000000U
 #define REPORT_WORDS 128U
 #define TRIAL_MAGIC 0x33574E4AU /* JNW3 */
+#define LIVE_STAGE 56U
+#define LIVE_VALUE 0x4556494CU /* LIVE */
+#define LIVE_VERSION 0x02010501U
+#define LIVE_SMEM_BASE 0x86300000U
+#define LIVE_SMEM_SIZE 0x00100000U
+/* Experimental handoff is doubly opt-in: trial image plus exact marker. */
+STATIC CONST CHAR8 mLiveMarker[] = "J250F-LIVE-VERSION-ONLY-V1";
 #define MAX_IMAGE (20U+WCNSS_MAX_METADATA+WCNSS_FW_SIZE)
 #define PAS_QUERY 0x82000601U
 #define PAS_INIT  0x02000201U
@@ -247,32 +254,42 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   struct wt_power Power={NULL,Read32,Write32,Vote,SharedL5,Delay,Mark};
   struct wt_power_state Ps={0};struct wt_chan Chan={0},Wlan={0};
   EFI_PHYSICAL_ADDRESS Metadata=0xffffffffU;UINTN Pages=0,Base=0,Size=0,J;
-  VOID *Data=NULL,*Nv=NULL,*MacCfg=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0,MacSize=0;
-  UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE;
+  VOID *Data=NULL,*Nv=NULL,*MacCfg=NULL,*LiveMarker=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0,MacSize=0,LiveSize=0;
+  UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE,Live=FALSE;
   (VOID)Unused;gBS->CloseEvent(Event);
-  if(!Reserved(REPORT_ADDR,REPORT_WORDS*4U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
+  if(!Reserved(REPORT_ADDR,4096U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
   mReport=(VOID *)(UINTN)REPORT_ADDR;ZeroMem((VOID *)mReport,REPORT_WORDS*4U);mReport[0]=TRIAL_MAGIC;mReport[1]=3;Mark(NULL,1,0);
   S=ReadFile(L"\\J250F-WCNSS-TRIAL.bin",MAX_IMAGE,&Data,&Size);if(EFI_ERROR(S)){Mark(NULL,2,(UINT32)S);return;}
   Mark(NULL,3,(UINT32)Size);
   Rc=wcnss_parse_package(Data,Size,&Image);if(Rc){Mark(NULL,4,(UINT32)Rc);goto Done;}
-  S=ReadFile(L"\\J250F-WCNSS-NV.bin",STOCK_NV_SIZE,&Nv,&NvSize);
+  S=ReadFile(L"\\J250F-WCNSS-LIVE.bin",sizeof(mLiveMarker)-1U,&LiveMarker,&LiveSize);
   if(S!=EFI_NOT_FOUND){
-    if(EFI_ERROR(S)||NvSize!=STOCK_NV_SIZE||!Sha256HashAll(Nv,NvSize,Digest)||
-       CompareMem(Digest,mStockNvSha256,sizeof(Digest))!=0){Mark(NULL,44,0xffffffffU);goto Done;}
-    Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
-    if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
-    Mark(NULL,44,(UINT32)NvSize);
-    S=ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
-    if(S!=EFI_NOT_FOUND){
-      if(EFI_ERROR(S)||MacSize!=STOCK_MAC_CFG_SIZE||!Sha256HashAll(MacCfg,MacSize,Digest)||
-         CompareMem(Digest,mStockMacCfgSha256,sizeof(Digest))!=0){Mark(NULL,50,0xffffffffU);goto Done;}
-      Mark(NULL,50,(UINT32)MacSize);
-    }
+    if(EFI_ERROR(S)||LiveSize!=sizeof(mLiveMarker)-1U||
+       CompareMem(LiveMarker,mLiveMarker,LiveSize)!=0){Mark(NULL,57,0xffffffffU);goto Done;}
+    Live=TRUE;Mark(NULL,57,1);
   }
+  /* Never upload NV or start MAC for the live-link experiment. */
+  if(!Live){
+    S=ReadFile(L"\\J250F-WCNSS-NV.bin",STOCK_NV_SIZE,&Nv,&NvSize);
+    if(S!=EFI_NOT_FOUND){
+      if(EFI_ERROR(S)||NvSize!=STOCK_NV_SIZE||!Sha256HashAll(Nv,NvSize,Digest)||
+         CompareMem(Digest,mStockNvSha256,sizeof(Digest))!=0){Mark(NULL,44,0xffffffffU);goto Done;}
+      Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
+      if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
+      Mark(NULL,44,(UINT32)NvSize);
+      S=ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
+      if(S!=EFI_NOT_FOUND){
+        if(EFI_ERROR(S)||MacSize!=STOCK_MAC_CFG_SIZE||!Sha256HashAll(MacCfg,MacSize,Digest)||
+           CompareMem(Digest,mStockMacCfgSha256,sizeof(Digest))!=0){Mark(NULL,50,0xffffffffU);goto Done;}
+        Mark(NULL,50,(UINT32)MacSize);
+      }
+    }
+  } /* original NV/MAC trial */
   if(!Reserved(WCNSS_FW_BASE,WCNSS_FW_SIZE)){Mark(NULL,5,0xffffffffU);goto Done;}
   Mark(NULL,5,Image.plan.size);
   S=J250fRpmGetSmem(&Base,&Io.size);if(EFI_ERROR(S)||Base>MAX_UINT32){Mark(NULL,6,(UINT32)S);goto Done;}
   Io.base=(UINT32)Base;Mark(NULL,6,Io.base);
+  if(Live&&(Io.base!=LIVE_SMEM_BASE||Io.size!=LIVE_SMEM_SIZE)){Mark(NULL,57,0xfffffffeU);goto Done;}
   Rc=wt_find(&Io,"WCNSS_CTRL",&Chan);
   /* Never reclaim an inherited active APPS or peer session. */
   if(Rc==WT_OK&&(Read32(NULL,Io.base+Chan.local)||Read32(NULL,Io.base+Chan.remote))){Mark(NULL,7,(UINT32)WT_BUSY);goto Done;}
@@ -299,6 +316,26 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
   Rc=wt_version(&Io,&Chan,&Version);if(Rc){Mark(NULL,30,(UINT32)Rc);goto Done;}
   mReport[7]=Version;Mark(NULL,30,Version);
+  if(Live){
+    /* Version-only handoff. No NV, WLAN_CTRL, MAC or DMA. Leave the peer
+     * powered only when the APPS channel has been closed and the remote
+     * side is closed or waiting for a fresh opener. Never inherit OPENED. */
+    if(Version!=LIVE_VERSION){Mark(NULL,57,0xfffffffdU);goto Done;}
+    Rc=wt_close(&Io,&Chan);Mark(NULL,31,(UINT32)Rc);if(Rc)goto Done;
+    for(J=0;J<2000;J++){
+      UINT32 Remote=Read32(NULL,Io.base+Chan.remote);
+      if(Read32(NULL,Io.base+Chan.local)==0&&(Remote==0||Remote==1))break;
+      MicroSecondDelay(1000);
+    }
+    if(J==2000){Mark(NULL,57,0xfffffffcU);goto Done;}
+    /* Keep PAS metadata reserved and existing power/clock votes intact.
+     * This deliberately transfers only a version-query opportunity, not
+     * a production power lifecycle. Cold power-off is required afterward.
+     * Do not enable this on any other image or with another SMD owner. */
+    FreePool(Data);FreePool(LiveMarker);
+    mReport[1]=4;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
+    return;
+  }
   if(Nv){
     Rc=Version==0x02010501U?SendStockNv(&Io,&Chan,Nv,Packet,&Wlan):WT_UNSUPPORTED;
     Mark(NULL,48,(UINT32)Rc);
@@ -315,6 +352,7 @@ Done:
   if(Packet)FreePool(Packet);
   if(Nv)FreePool(Nv);
   if(MacCfg)FreePool(MacCfg);
+  if(LiveMarker)FreePool(LiveMarker);
   if(!StopOk){Mark(NULL,34,0xffffffffU);/* Never hand a partially started radio to Windows. */
     gRT->ResetSystem(EfiResetShutdown,EFI_DEVICE_ERROR,0,NULL);CpuDeadLoop();}
   Mark(NULL,33,mReport[7]?1:0);
