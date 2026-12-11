@@ -56,6 +56,7 @@ READ_LOCK_STATUS   = TRUE
   !include Include/APRIORI.inc
   !include Include/DXE.inc
   INF J250fPkg/PlatformIntegration/J250fPowerDxe.inf
+  INF J250fPkg/PlatformIntegration/J250fAdspDxe.inf
   INF J250fPkg/J250fEmmcDxe/J250fLkEmmcDxe.inf
   !include Include/RAW.inc
 

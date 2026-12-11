@@ -11,6 +11,7 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     /* Low DRAM: Quarantined & Protected Handoff Staging Area (Bootloader BootShim, Staged Payload, ATAGS/DTB at 0x81E00000) */
     {"Bootloader Handoff",0x80000000, 0x02000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
     {"Low DRAM Reserved", 0x82000000, 0x02300000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+    {"ADSP Reserved",     0x8c200000, 0x01800000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 
     /* High DRAM: UEFI Execution Regions (Quarantined away from Qualcomm TrustZone 0x84300000-0x86000000) */
     {"UEFI FD",           0x99000000, 0x00300000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
