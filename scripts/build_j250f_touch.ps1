@@ -1,8 +1,11 @@
-param([string]$Output = "Build/J250fTouch")
+param([string]$Output = "Build/J250fTouch", [switch]$PhysicalKeys)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'Platforms/Samsung/J250fPkg/WindowsTouch'
+$protocol = Join-Path $root 'Platforms/Samsung/J250fPkg/J250fEmmcDxe/Include'
+$driver = 'ist3038h_touch'
+if ($PhysicalKeys) { $driver = 'SamsungPhysicalKeys' }
 $clang = (Get-Command clang -CommandType Application).Source
 $bin = Split-Path -Parent $clang
 $llvm = Split-Path -Parent $bin
@@ -27,17 +30,17 @@ $flags = @(
     '--target=armv7-w64-windows-gnu', '-std=c11', '-ffreestanding', '-fno-builtin',
     '-fno-stack-protector', '-O2', '-Wall', '-Wextra', '-Werror',
     '-D_WIN32_WINNT=0x0603', '-DNTDDI_VERSION=0x06030000', '-D_ARM_',
-    '-isystem', $headers, '-isystem', $ddk, '-I', $source
+    '-isystem', $headers, '-isystem', $ddk, '-I', $source, '-I', $protocol
 )
-& $clang @flags -c "$source/ist3038h_touch.c" -o "$target/touch.obj"
-if ($LASTEXITCODE) { throw 'Touch driver compilation failed' }
+& $clang @flags -c "$source/$driver.c" -o "$target/$driver.obj"
+if ($LASTEXITCODE) { throw 'HID driver compilation failed' }
 
 $link = @(
     '-flavor', 'link', '/machine:arm', '/driver', '/subsystem:native,6.03',
-    '/entry:DriverEntry', '/nodefaultlib', "/out:$target/ist3038h_touch.sys",
-    "$target/touch.obj", "$target/hidclass.lib", "$target/hal.lib", $kernel
+    '/entry:DriverEntry', '/nodefaultlib', "/out:$target/$driver.sys",
+    "$target/$driver.obj", "$target/hidclass.lib", "$target/hal.lib", $kernel
 )
 & (Join-Path $bin 'ld.lld.exe') @link
-if ($LASTEXITCODE) { throw 'Touch driver linking failed' }
-Copy-Item "$source/ist3038h_touch.inf" "$target/ist3038h_touch.inf"
-Write-Output "$target/ist3038h_touch.sys"
+if ($LASTEXITCODE) { throw 'HID driver linking failed' }
+Copy-Item "$source/$driver.inf" "$target/$driver.inf"
+Write-Output "$target/$driver.sys"

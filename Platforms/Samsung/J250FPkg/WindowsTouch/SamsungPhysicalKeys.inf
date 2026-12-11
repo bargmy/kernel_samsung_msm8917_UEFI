@@ -1,0 +1,47 @@
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+; Samsung Physical Keys for Windows RT 8.1 ARM32 (SM-J250F)
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ManufacturerName%
+DriverVer   = 12/10/2026,1.0.0.0
+CatalogFile = SamsungPhysicalKeys.cat
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+SamsungPhysicalKeys.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm
+
+[Standard.NTarm]
+%DeviceDesc% = SamsungKeys_Inst, ACPI\SAM2501
+
+[SamsungKeys_Inst.NT]
+CopyFiles = SamsungKeys_CopyFiles
+
+[SamsungKeys_CopyFiles]
+SamsungPhysicalKeys.sys
+
+[SamsungKeys_Inst.NT.Services]
+AddService = SamsungPhysicalKeys, 0x00000002, SamsungKeys_Service_Inst
+
+[SamsungKeys_Service_Inst]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1 ; SERVICE_KERNEL_DRIVER
+StartType      = 3 ; SERVICE_DEMAND_START
+ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %12%\SamsungPhysicalKeys.sys
+
+[Strings]
+ManufacturerName = "HienoB"
+DiskName         = "Samsung Physical Keys"
+DeviceDesc       = "Samsung Physical Keys"
+ServiceDesc      = "Samsung Physical Keys"
