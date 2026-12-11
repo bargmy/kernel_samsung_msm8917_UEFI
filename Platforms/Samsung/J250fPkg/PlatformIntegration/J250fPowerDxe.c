@@ -9,6 +9,20 @@
 #include "J250fPowerProtocol.h"
 #include "RpmSmd.h"
 #include "SmemMap.h"
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+#include <Library/DebugLib.h>
+STATIC UINT32 mEmmcL5Load = 0;
+STATIC BOOLEAN mWcnssL5Held = FALSE;
+extern EFI_STATUS J250fWcnssTrialRegister(VOID);
+EFI_STATUS J250fWcnssTrialSharedL5(VOID)
+{
+  STATIC CONST UINT32 Keys[] = {0x6e657773U, 0x00007675U, 0x0000616dU};
+  UINT32 Values[] = {1, 1800000, mEmmcL5Load + 10};
+  EFI_STATUS S = J250fRpmVote(0x616f646cU, 5, Keys, Values, 3);
+  if (!EFI_ERROR(S)) mWcnssL5Held = TRUE;
+  return S;
+}
+#endif
 
 STATIC EFI_STATUS EFIAPI SetRails (J250F_EMMC_POWER_PROTOCOL *This,
   BOOLEAN Enable, UINT32 Vdd, UINT32 Vqmmc)
@@ -23,7 +37,14 @@ STATIC EFI_STATUS EFIAPI SetRails (J250F_EMMC_POWER_PROTOCOL *This,
   S = J250fRpmVote (0x616f646cU, 8, Keys, Values, 3); // ldoa8
   if (EFI_ERROR (S)) return S;
   Values[1] = Vqmmc; Values[2] = Enable ? 325 : 0;
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+  if (mWcnssL5Held) Values[2] += 10;
+  S = J250fRpmVote(0x616f646cU, 5, Keys, Values, 3);
+  if (!EFI_ERROR(S)) mEmmcL5Load = Enable ? 325 : 0;
+  return S;
+#else
   return J250fRpmVote (0x616f646cU, 5, Keys, Values, 3); // ldoa5
+#endif
 }
 STATIC EFI_STATUS EFIAPI GpllReady (J250F_EMMC_POWER_PROTOCOL *This)
 {
@@ -62,6 +83,12 @@ EFI_STATUS EFIAPI J250fPowerEntry (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System)
   if (!EFI_ERROR (S)) S = SetRails (&mPower, TRUE, 2900000, 1800000);
   if (!EFI_ERROR (S)) S = gBS->InstallMultipleProtocolInterfaces (&Image,
     &gJ250fEmmcPowerProtocolGuid, &mPower, NULL);
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+  if (!EFI_ERROR(S)) {
+    EFI_STATUS WlanStatus = J250fWcnssTrialRegister();
+    DEBUG((DEBUG_WARN, "[WCNSS/0.03] trial event: %r\n", WlanStatus));
+  }
+#endif
   if (EFI_ERROR (S)) {
     #if defined(J250F_ADB_RAM_EXECUTION)
     FbConStartScreen ();

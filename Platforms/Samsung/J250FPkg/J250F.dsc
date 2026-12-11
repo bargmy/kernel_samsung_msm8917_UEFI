@@ -47,7 +47,7 @@
   *_*_*_CC_FLAGS = -DDISPLAY_USES_RGBA=$(DISPLAY_USES_RGBA)
   # ADB RAM applications are explicitly permitted in this development build.
   # RELEASE and image loads with a device path retain normal verification.
-  DEBUG_*_*_CC_FLAGS = -DJ250F_ADB_RAM_EXECUTION=1 -DJ250F_EMMC_QCOM=$(J250F_EMMC_QCOM)
+  DEBUG_*_*_CC_FLAGS = -DJ250F_ADB_RAM_EXECUTION=1 -DJ250F_EMMC_QCOM=$(J250F_EMMC_QCOM) -DJ250F_WCNSS_TRIAL=1
 
 [LibraryClasses.common]
   J250fGopSupportLib|J250fPkg/J250fGopDxe/J250fGopSupportLib.inf

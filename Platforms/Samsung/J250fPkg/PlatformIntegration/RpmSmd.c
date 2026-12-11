@@ -293,3 +293,13 @@ EFI_STATUS J250fRpmVote (UINT32 Type, UINT32 Id, CONST UINT32 *Keys,
   mBusy = FALSE;
   return S;
 }
+
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+EFI_STATUS J250fRpmGetSmem(UINTN *Base, UINT32 *Size)
+{
+  if (!Base || !Size) return EFI_INVALID_PARAMETER;
+  if (!mOpen || mFaulted || mBusy) return EFI_NOT_READY;
+  *Base = mSmemBase; *Size = mSmemSize;
+  return EFI_SUCCESS;
+}
+#endif

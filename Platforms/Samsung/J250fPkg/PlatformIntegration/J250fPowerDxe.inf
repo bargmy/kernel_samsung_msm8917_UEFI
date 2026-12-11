@@ -10,8 +10,12 @@
   J250fPowerDxe.c
   RpmSmd.c
   SmemMap.c
+  J250fWcnssTrial.c
+  WcnssTrialCore.c
+  wcnss_image.c
 [Packages]
   MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
   QcomPkg/QcomPkg.dec
   J250fPkg/J250fPkg.dec
 [LibraryClasses]
@@ -24,9 +28,17 @@
   SerialPortLib
   PrintLib
   DxeServicesTableLib
+  ArmSmcLib
+  CacheMaintenanceLib
+  DebugLib
+  MemoryAllocationLib
+  UefiRuntimeServicesTableLib
 [Protocols]
   gEfiCpuArchProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gJ250fEmmcPowerProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+[Guids]
+  gEfiEndOfDxeEventGroupGuid
 [Depex]
   gEfiCpuArchProtocolGuid AND gEfiGraphicsOutputProtocolGuid

@@ -12,6 +12,9 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     {"Bootloader Handoff",0x80000000, 0x02000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
     {"Low DRAM Reserved", 0x82000000, 0x02300000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
     {"ADSP Reserved",     0x8c200000, 0x01800000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+    {"WCNSS Reserved",    0x8da00000, 0x00700000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+#endif
 
     /* High DRAM: UEFI Execution Regions (Quarantined away from Qualcomm TrustZone 0x84300000-0x86000000) */
     {"UEFI FD",           0x99000000, 0x00300000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
@@ -46,6 +49,9 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     {"TLMM/GCC/MDSS/SPMI",0x01000000, 0x02000000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"SDCC / BLSP / USB", 0x07800000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
     {"IMEM",              0x08600000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
+#if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
+    {"WCNSS MMIO",        0x0A000000, 0x00300000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
+#endif
     {"GIC / APCS / Timer",0x0B000000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE},
 
     /* Terminator for MMU */
