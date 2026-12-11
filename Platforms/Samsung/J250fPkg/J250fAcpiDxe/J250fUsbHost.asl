@@ -8,8 +8,8 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250USB", 1)
     {
         Device (EHC0)
         {
-            Name (_HID, "SAM2501")
-            Name (_CID, EisaId ("PNP0D20"))
+            // Match the Windows SoC EHCI driver. SAM2501 is reserved for physical keys.
+            Name (_HID, EisaId ("PNP0D20"))
             Name (_UID, Zero)
             Name (_HRV, One)
             Name (_CCA, Zero)
