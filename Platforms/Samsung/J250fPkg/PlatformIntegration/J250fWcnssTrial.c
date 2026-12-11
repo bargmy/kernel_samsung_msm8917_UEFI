@@ -270,23 +270,25 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
        CompareMem(LiveMarker,mLiveMarker,LiveSize)!=0){Mark(NULL,57,0xffffffffU);goto Done;}
     Live=TRUE;Mark(NULL,57,1);
   }
-  /* Never upload NV or start MAC for the live-link experiment. */
-  if(!Live){
+  /* Calibrate the live peer using only the verified stock package. MAC
+   * startup remains a separate trial. */
+  {
     S=ReadFile(L"\\J250F-WCNSS-NV.bin",STOCK_NV_SIZE,&Nv,&NvSize);
+    if(Live&&S==EFI_NOT_FOUND){Mark(NULL,44,0xfffffffdU);goto Done;}
     if(S!=EFI_NOT_FOUND){
       if(EFI_ERROR(S)||NvSize!=STOCK_NV_SIZE||!Sha256HashAll(Nv,NvSize,Digest)||
          CompareMem(Digest,mStockNvSha256,sizeof(Digest))!=0){Mark(NULL,44,0xffffffffU);goto Done;}
       Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
       if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
       Mark(NULL,44,(UINT32)NvSize);
-      S=ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
+      S=Live?EFI_NOT_FOUND:ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
       if(S!=EFI_NOT_FOUND){
         if(EFI_ERROR(S)||MacSize!=STOCK_MAC_CFG_SIZE||!Sha256HashAll(MacCfg,MacSize,Digest)||
            CompareMem(Digest,mStockMacCfgSha256,sizeof(Digest))!=0){Mark(NULL,50,0xffffffffU);goto Done;}
         Mark(NULL,50,(UINT32)MacSize);
       }
     }
-  } /* original NV/MAC trial */
+  }
   if(!Reserved(WCNSS_FW_BASE,WCNSS_FW_SIZE)){Mark(NULL,5,0xffffffffU);goto Done;}
   Mark(NULL,5,Image.plan.size);
   S=J250fRpmGetSmem(&Base,&Io.size);if(EFI_ERROR(S)||Base>MAX_UINT32){Mark(NULL,6,(UINT32)S);goto Done;}
@@ -316,9 +318,13 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   for(J=0;J<5000;J++){Rc=wt_find(&Io,"WCNSS_CTRL",&Chan);if(Rc!=WT_MISSING&&Rc!=WT_WAIT)break;MicroSecondDelay(1000);}
   if(Rc!=WT_OK){Mark(NULL,28,(UINT32)Rc);goto Done;}Mark(NULL,28,Chan.local);
   if(Live){
-    /* Open in UEFI and transfer the empty session to Windows. Windows
-     * sends the first request so it cannot consume a preboot reply. */
+    /* Finish the stock calibration while the peer is known responsive.
+     * Only transfer an empty channel so Windows needs a fresh reply. */
     Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
+    Rc=wt_version(&Io,&Chan,&Version);Mark(NULL,30,Version);
+    if(Rc||Version!=0x02010501U){Mark(NULL,57,0xfffffffdU);goto Done;}
+    Rc=SendStockNv(&Io,&Chan,Nv,Packet,&Wlan);
+    Mark(NULL,48,(UINT32)Rc);if(Rc)goto Done;
     if(Read32(NULL,Io.base+Chan.local+12)!=Read32(NULL,Io.base+Chan.local+16)||
        Read32(NULL,Io.base+Chan.remote+12)!=Read32(NULL,Io.base+Chan.remote+16)){
       Mark(NULL,57,0xfffffffcU);goto Done;
@@ -327,7 +333,7 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
      * This deliberately transfers only a version-query opportunity, not
      * a production power lifecycle. Cold power-off is required afterward.
      * Do not enable this on any other image or with another SMD owner. */
-    FreePool(Data);FreePool(LiveMarker);
+    FreePool(Data);FreePool(LiveMarker);FreePool(Packet);FreePool(Nv);
     mReport[7]=Chan.local;
     mReport[1]=6;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
     return;
