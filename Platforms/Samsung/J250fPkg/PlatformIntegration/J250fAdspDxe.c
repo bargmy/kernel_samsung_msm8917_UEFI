@@ -4,6 +4,8 @@
 #include <Library/ArmSmcLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
+#include <Library/IoLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/SimpleFileSystem.h>
 
@@ -15,6 +17,13 @@
 #define SCM_PAS_MEM_SETUP      0x02000202U
 #define SCM_PAS_AUTH_RESET     0x02000205U
 #define ADSP_DIAGNOSTICS       0xD8007100U
+#define GCC_CRYPTO_CFG         0x01816008U
+#define GCC_CRYPTO_CBCR        0x0181601CU
+#define GCC_CRYPTO_AXI_CBCR    0x01816020U
+#define GCC_CRYPTO_AHB_CBCR    0x01816024U
+#define GCC_APCS_CLOCK_VOTE   0x01845004U
+#define GCC_CRYPTO_VOTES       (BIT0 | BIT1 | BIT2)
+#define GCC_CRYPTO_80MHZ_CFG   0x109U
 
 typedef struct {
   UINT32 Magic;
@@ -22,6 +31,33 @@ typedef struct {
   UINT32 ImageSize;
   UINT32 Entry;
 } ADSP_IMAGE_HEADER;
+
+STATIC VOID
+SetStage (UINT32 Stage)
+{
+  volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
+  Diagnostic[1] = Stage;
+  WriteBackDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
+}
+
+STATIC EFI_STATUS
+EnableCryptoClocks (VOID)
+{
+  UINTN Attempt;
+  // The working bootloader already configures the 80 MHz parent used by PIL.
+  if ((MmioRead32 (GCC_CRYPTO_CFG) & 0x371FU) != GCC_CRYPTO_80MHZ_CFG) {
+    return EFI_UNSUPPORTED;
+  }
+  MmioOr32 (GCC_APCS_CLOCK_VOTE, GCC_CRYPTO_VOTES);
+  for (Attempt = 0; Attempt < 1000; ++Attempt) {
+    if (((MmioRead32 (GCC_CRYPTO_CBCR) | MmioRead32 (GCC_CRYPTO_AXI_CBCR) |
+          MmioRead32 (GCC_CRYPTO_AHB_CBCR)) & BIT31) == 0) {
+      return EFI_SUCCESS;
+    }
+    MicroSecondDelay (5);
+  }
+  return EFI_TIMEOUT;
+}
 
 STATIC UINT32
 ScmCall (UINT32 Function, UINT32 Info, UINT32 A, UINT32 B, UINT32 C, UINT32 *Result)
@@ -58,11 +94,11 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   EFI_PHYSICAL_ADDRESS Metadata = 0xFFFFFFFFU;
   EFI_STATUS Status;
   UINTN Pages;
-  UINT32 Result, ReturnCode;
+  UINT32 Result, ReturnCode, SavedVotes;
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
 
   Diagnostic[0] = SIGNATURE_32 ('A', 'D', 'S', 'P');
-  Diagnostic[1] = 2;
+  SetStage (2);
   Diagnostic[2] = Diagnostic[3] = 0;
   Status = ReadExact (File, &Header, sizeof (Header));
   if (EFI_ERROR (Status)) {
@@ -73,7 +109,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
       Header.ImageSize != ADSP_SIZE || Header.Entry != ADSP_BASE) {
     return EFI_COMPROMISED_DATA;
   }
-  Diagnostic[1] = 3;
+  SetStage (3);
   ReturnCode = ScmCall (SCM_CALL_AVAILABLE, 1, SCM_PAS_INIT_IMAGE, 0, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -85,12 +121,18 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   if (EFI_ERROR (Status)) {
     return Status;
   }
+  SavedVotes = MmioRead32 (GCC_APCS_CLOCK_VOTE);
+  SetStage (9);
+  Status = EnableCryptoClocks ();
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
   Status = ReadExact (File, (VOID *)(UINTN)Metadata, Header.MetadataSize);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
-  Diagnostic[1] = 4;
+  SetStage (4);
   ReturnCode = ScmCall (SCM_PAS_INIT_IMAGE, 0x82, ADSP_PAS_ID, (UINT32)Metadata, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -98,7 +140,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     Status = EFI_DEVICE_ERROR;
     goto Done;
   }
-  Diagnostic[1] = 5;
+  SetStage (5);
   ReturnCode = ScmCall (SCM_PAS_MEM_SETUP, 3, ADSP_PAS_ID, ADSP_BASE, ADSP_SIZE, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -106,22 +148,23 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     Status = EFI_DEVICE_ERROR;
     goto Done;
   }
-  Diagnostic[1] = 6;
+  SetStage (6);
   Status = ReadExact (File, (VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
-  Diagnostic[1] = 7;
+  SetStage (7);
   ReturnCode = ScmCall (SCM_PAS_AUTH_RESET, 1, ADSP_PAS_ID, 0, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
   Status = (ReturnCode == 0 && Result == 0) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
   if (!EFI_ERROR (Status)) {
-    Diagnostic[1] = 8;
+    SetStage (8);
   }
 
 Done:
+  MmioAnd32 (GCC_APCS_CLOCK_VOTE, ~(GCC_CRYPTO_VOTES & ~SavedVotes));
   gBS->FreePages (Metadata, Pages);
   return Status;
 }

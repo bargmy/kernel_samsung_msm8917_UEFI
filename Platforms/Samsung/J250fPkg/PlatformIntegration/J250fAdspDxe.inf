@@ -17,6 +17,8 @@
   ArmSmcLib
   CacheMaintenanceLib
   DebugLib
+  IoLib
+  TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 
