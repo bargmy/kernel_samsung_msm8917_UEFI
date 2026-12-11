@@ -62,7 +62,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
 
   Diagnostic[0] = SIGNATURE_32 ('A', 'D', 'S', 'P');
-  Diagnostic[1] = 1;
+  Diagnostic[1] = 2;
   Diagnostic[2] = Diagnostic[3] = 0;
   Status = ReadExact (File, &Header, sizeof (Header));
   if (EFI_ERROR (Status)) {
@@ -73,7 +73,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
       Header.ImageSize != ADSP_SIZE || Header.Entry != ADSP_BASE) {
     return EFI_COMPROMISED_DATA;
   }
-  Diagnostic[1] = 2;
+  Diagnostic[1] = 3;
   ReturnCode = ScmCall (SCM_CALL_AVAILABLE, 1, SCM_PAS_INIT_IMAGE, 0, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -90,7 +90,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     goto Done;
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
-  Diagnostic[1] = 3;
+  Diagnostic[1] = 4;
   ReturnCode = ScmCall (SCM_PAS_INIT_IMAGE, 0x82, ADSP_PAS_ID, (UINT32)Metadata, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -98,7 +98,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     Status = EFI_DEVICE_ERROR;
     goto Done;
   }
-  Diagnostic[1] = 4;
+  Diagnostic[1] = 5;
   ReturnCode = ScmCall (SCM_PAS_MEM_SETUP, 3, ADSP_PAS_ID, ADSP_BASE, ADSP_SIZE, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
@@ -106,19 +106,19 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     Status = EFI_DEVICE_ERROR;
     goto Done;
   }
-  Diagnostic[1] = 5;
+  Diagnostic[1] = 6;
   Status = ReadExact (File, (VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
-  Diagnostic[1] = 6;
+  Diagnostic[1] = 7;
   ReturnCode = ScmCall (SCM_PAS_AUTH_RESET, 1, ADSP_PAS_ID, 0, 0, &Result);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
   Status = (ReturnCode == 0 && Result == 0) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
   if (!EFI_ERROR (Status)) {
-    Diagnostic[1] = 7;
+    Diagnostic[1] = 8;
   }
 
 Done:
@@ -135,6 +135,8 @@ StartAdsp (EFI_EVENT Event, VOID *Context)
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
 
   gBS->CloseEvent (Event);
+  Diagnostic[1] = 1;
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
                                    NULL, &Count, &Handles);
   if (EFI_ERROR (Status)) {
@@ -166,6 +168,11 @@ EFI_STATUS EFIAPI
 J250fAdspEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 {
   EFI_EVENT Event;
+  volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
+  Diagnostic[0] = SIGNATURE_32 ('A', 'D', 'S', 'P');
+  Diagnostic[1] = Diagnostic[2] = Diagnostic[3] = Diagnostic[4] = 0;
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
+  // The direct Windows boot path signals EndOfDxe before loading bootarm.efi.
   return gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, StartAdsp, NULL,
-                            &gEfiEventReadyToBootGuid, &Event);
+                            &gEfiEndOfDxeEventGroupGuid, &Event);
 }

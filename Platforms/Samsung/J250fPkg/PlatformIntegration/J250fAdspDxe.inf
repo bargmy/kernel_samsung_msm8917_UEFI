@@ -24,7 +24,7 @@
   gEfiSimpleFileSystemProtocolGuid
 
 [Guids]
-  gEfiEventReadyToBootGuid
+  gEfiEndOfDxeEventGroupGuid
 
 [Depex]
   TRUE
