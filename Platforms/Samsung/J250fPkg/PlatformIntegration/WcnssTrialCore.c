@@ -152,9 +152,12 @@ int wt_version(const struct wt_io *i,struct wt_chan *c,uint32_t *version){
 #define UV 0x00007675u
 #define MA 0x0000616du
 #define VLVL 0x6c766c76u
-#define PMU 0x0a001004u
-#define SPARE 0x0a001088u
-#define IRIS 0x0a001134u
+/* Samsung's Pronto power driver uses the pronto_phy_base DT resource
+ * for these offsets. The WLAN data path has a separate MMIO resource. */
+#define PRONTO_PHY_BASE 0x0a21b000u
+#define PMU (PRONTO_PHY_BASE + 0x1004u)
+#define SPARE (PRONTO_PHY_BASE + 0x1088u)
+#define IRIS (PRONTO_PHY_BASE + 0x1134u)
 #define BIT(n) (1u<<(n))
 #define PR(a) p->read(p->ctx,(a))
 #define PW(a,v) p->write(p->ctx,(a),(v))
