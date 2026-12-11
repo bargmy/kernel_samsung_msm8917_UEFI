@@ -227,13 +227,13 @@ KeypadDeviceImplConstructor(VOID)
   StaticContext               = KeypadKeyCodeToKeyContext(115);
   StaticContext->TlmmBaseAddr = 0x1000000;
   StaticContext->Gpio         = 0x7F;
-  mGpioProtocol->SetGpioConfig(StaticContext->TlmmBaseAddr, StaticContext->Gpio, 0, 3, 0, TRUE);
+  mGpioProtocol->SetGpioConfig(StaticContext->TlmmBaseAddr, StaticContext->Gpio, 0, 3, 0, FALSE);
 
   /// Home Key: TLMM GPIO 0x80 (128)
   StaticContext               = KeypadKeyCodeToKeyContext(102);
   StaticContext->TlmmBaseAddr = 0x1000000;
   StaticContext->Gpio         = 0x80;
-  mGpioProtocol->SetGpioConfig(StaticContext->TlmmBaseAddr, StaticContext->Gpio, 0, 3, 0, TRUE);
+  mGpioProtocol->SetGpioConfig(StaticContext->TlmmBaseAddr, StaticContext->Gpio, 0, 0, 0, FALSE);
 
   MicroSecondDelay(10000);
 
