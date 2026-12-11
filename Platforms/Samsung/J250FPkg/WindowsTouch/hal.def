@@ -1,3 +1,0 @@
-LIBRARY HAL.dll
-EXPORTS
-KeStallExecutionProcessor
