@@ -180,14 +180,20 @@ int wt_power_on(const struct wt_power *p,struct wt_power_state *s){
     if((PR(a)&0x1ffu)!=0x87u)return WT_BAD;
   }
   MARK(17,0);PW(SPARE,PR(SPARE)|BIT(25));PW(PMU,0);reg=BIT(5)|BIT(4);PW(PMU,reg);
+  /* Verify that the PMU decodes writes before interpreting the IRIS ID.
+     The status bits alone also read clear if the register window is gated. */
+  if ((PR(PMU)&(BIT(5)|BIT(4)))!=reg) return WT_BAD;
   if((rc=iris_reset(p,reg)))return rc;
   PW(IRIS,(PR(IRIS)&0xffffu)|4u);
   for(j=0;j<5;j++){
     PW(PMU,reg|BIT(9));if((rc=clear_wait(p,BIT(10))))return rc;iris=PR(IRIS);PW(PMU,reg);
     if(valid_iris(iris))break;if((rc=iris_reset(p,reg)))return rc;
   }
-  s->iris_id=iris;MARK(18,iris);if(j==5)return WT_UNSUPPORTED;
-  mode=iris>>30;if(mode>2)return WT_UNSUPPORTED;
+  s->iris_id=iris;MARK(18,iris);
+  /* Match the stock fallback for an invalid ID on a board without a
+     fixed 48 MHz XO. The PMU must have passed the readback check above. */
+  mode=j==5?1:iris>>30;if(mode>2)return WT_UNSUPPORTED;
+  if(j==5)MARK(36,192);
   s->xo_mhz_x10=mode==0?480:192;if(mode==0)reg|=6u;
   PW(PMU,reg);if((rc=iris_reset(p,reg)))return rc;
   PW(PMU,reg|BIT(3));if((rc=clear_wait(p,BIT(6))))return rc;
