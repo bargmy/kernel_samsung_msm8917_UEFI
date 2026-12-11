@@ -31,7 +31,14 @@ STATIC EFI_STATUS EFIAPI GpllReady (J250F_EMMC_POWER_PROTOCOL *This)
   // No fake success for PLL/regulator voting that is not implemented.
   return EFI_UNSUPPORTED;
 }
-STATIC J250F_EMMC_POWER_PROTOCOL mPower = {SetRails, GpllReady};
+STATIC EFI_STATUS EFIAPI EnableAudioRail (J250F_EMMC_POWER_PROTOCOL *This)
+{
+  STATIC CONST UINT32 Keys[] = {0x6e657773U, 0x00007675U, 0x0000616dU};
+  STATIC CONST UINT32 Values[] = {1, 2050000, 469};
+  return J250fRpmVote (0x61706d73U, 4, Keys, Values, ARRAY_SIZE (Keys));
+}
+
+STATIC J250F_EMMC_POWER_PROTOCOL mPower = {SetRails, GpllReady, EnableAudioRail};
 EFI_STATUS EFIAPI J250fPowerEntry (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System)
 {
   STATIC CONST UINT32 XoKey = 0x62616e45U, XoEnable = 1;

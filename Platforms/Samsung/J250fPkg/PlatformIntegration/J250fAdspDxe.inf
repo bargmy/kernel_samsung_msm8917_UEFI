@@ -12,6 +12,7 @@
 [Packages]
   MdePkg/MdePkg.dec
   ArmPkg/ArmPkg.dec
+  J250fPkg/J250fPkg.dec
 
 [LibraryClasses]
   ArmSmcLib
@@ -24,6 +25,7 @@
 
 [Protocols]
   gEfiSimpleFileSystemProtocolGuid
+  gJ250fEmmcPowerProtocolGuid
 
 [Guids]
   gEfiEndOfDxeEventGroupGuid

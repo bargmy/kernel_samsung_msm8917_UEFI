@@ -8,6 +8,7 @@
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/SimpleFileSystem.h>
+#include "J250fPowerProtocol.h"
 
 #define ADSP_BASE              0x8C200000U
 #define ADSP_SIZE              0x01800000U
@@ -130,6 +131,16 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   Status = ReadExact (File, (VOID *)(UINTN)Metadata, Header.MetadataSize);
   if (EFI_ERROR (Status)) {
     goto Done;
+  }
+  J250F_EMMC_POWER_PROTOCOL *Power;
+  Status = gBS->LocateProtocol (&gJ250fEmmcPowerProtocolGuid, NULL, (VOID **)&Power);
+  if (!EFI_ERROR (Status)) {
+    Status = Power->EnableAudioRail (Power);
+  }
+  Diagnostic[5] = (UINT32)Status;
+  WriteBackDataCacheRange ((VOID *)(UINTN)&Diagnostic[5], sizeof (UINT32));
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "J250F Cajon analog supply vote failed: %r\n", Status));
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
   SetStage (4);

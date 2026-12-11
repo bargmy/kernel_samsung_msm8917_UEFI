@@ -27,6 +27,11 @@ struct _J250F_EMMC_POWER_PROTOCOL {
   EFI_STATUS (EFIAPI *Gpll0Ready)(
     IN J250F_EMMC_POWER_PROTOCOL *This
     );
+
+  // Keep the board's 2.05 V Cajon analog supply active for Windows audio.
+  EFI_STATUS (EFIAPI *EnableAudioRail)(
+    IN J250F_EMMC_POWER_PROTOCOL *This
+    );
 };
 
 extern EFI_GUID gJ250fEmmcPowerProtocolGuid;
