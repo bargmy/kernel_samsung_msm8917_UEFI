@@ -47,7 +47,7 @@
 
    //
    // Now install the Reset RT AP on a new handle
-@@ -233,6 +266,20 @@
+@@ -233,6 +266,26 @@
  {
    LIST_ENTRY          *Link;
    RESET_NOTIFY_ENTRY  *Entry;
@@ -63,6 +63,12 @@
 +    MemoryFence ();
 +    Record->Flags |= J250F_BREADCRUMB_RESET;
 +    MemoryFence ();
++  }
++
++  // The platform's DXE status-code and debug libraries require boot services.
++  if (EfiAtRuntime ()) {
++    ResetSystem (ResetType, ResetStatus, DataSize, ResetData);
++    return;
 +  }
 +#endif
 
