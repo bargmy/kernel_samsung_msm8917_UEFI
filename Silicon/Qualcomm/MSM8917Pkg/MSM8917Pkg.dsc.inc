@@ -43,7 +43,10 @@
   PlatformPrePiLib|MSM8917Pkg/Library/PlatformPrePiLib/PlatformPrePiLib.inf
   AcpiPlatformUpdateLib|MSM8917Pkg/Library/AcpiPlatformUpdateLib/AcpiPlatformUpdateLib.inf
   HwResetSystemLib|MSM8917Pkg/Library/ResetSystemLib/ResetSystemLib.inf
-  ResetSystemLib|MSM8917Pkg/Library/ResetSystemLib/ResetSystemLib.inf
+  ResetSystemLib|MdeModulePkg/Library/DxeResetSystemLib/DxeResetSystemLib.inf
+
+[LibraryClasses.common.DXE_RUNTIME_DRIVER]
+  ResetSystemLib|MdeModulePkg/Library/RuntimeResetSystemLib/RuntimeResetSystemLib.inf
 
 [Components.common]
   MSM8917Pkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
