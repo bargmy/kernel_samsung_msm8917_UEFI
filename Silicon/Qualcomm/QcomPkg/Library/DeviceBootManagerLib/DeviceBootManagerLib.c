@@ -1154,6 +1154,19 @@ DeviceBootManagerAfterConsole (
 
                 Dp = FileDevicePath(FsHandles[I], (CHAR16 *)Win81Paths[J]);
                 if (Dp != NULL) {
+                  EFI_DEVICE_PATH_PROTOCOL *Node;
+                  for (Node = Dp; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node)) {
+                    if (DevicePathType(Node) == MEDIA_DEVICE_PATH &&
+                        DevicePathSubType(Node) == MEDIA_HARDDRIVE_DP &&
+                        DevicePathNodeLength(Node) == sizeof(HARDDRIVE_DEVICE_PATH)) {
+                      HARDDRIVE_DEVICE_PATH HardDrive;
+                      CopyMem(&HardDrive, Node, sizeof(HardDrive));
+                      WIN81_RAMLOG("[WIN81] HD part=%u start=%Lu size=%Lu sig=%g type=%u\r\n",
+                        HardDrive.PartitionNumber, HardDrive.PartitionStart,
+                        HardDrive.PartitionSize, HardDrive.Signature, HardDrive.SignatureType);
+                      break;
+                    }
+                  }
                   mWin81Attempted = TRUE;
                   mWin81FsHandle = FsHandles[I];
                   StrnCpyS(mWin81FoundPath, sizeof(mWin81FoundPath)/sizeof(CHAR16),
