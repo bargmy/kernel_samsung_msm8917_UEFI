@@ -257,7 +257,10 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE,Live=FALSE;
   (VOID)Unused;gBS->CloseEvent(Event);
   if(!Reserved(REPORT_ADDR,4096U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
-  mReport=(VOID *)(UINTN)REPORT_ADDR;ZeroMem((VOID *)mReport,REPORT_WORDS*4U);mReport[0]=TRIAL_MAGIC;mReport[1]=3;Mark(NULL,1,0);
+  mReport=(VOID *)(UINTN)REPORT_ADDR;
+  ZeroMem((VOID *)mReport,4096U);
+  WriteBackInvalidateDataCacheRange((VOID *)mReport,4096U);
+  mReport[0]=TRIAL_MAGIC;mReport[1]=3;Mark(NULL,1,0);
   S=ReadFile(L"\\J250F-WCNSS-TRIAL.bin",MAX_IMAGE,&Data,&Size);if(EFI_ERROR(S)){Mark(NULL,2,(UINT32)S);return;}
   Mark(NULL,3,(UINT32)Size);
   Rc=wcnss_parse_package(Data,Size,&Image);if(Rc){Mark(NULL,4,(UINT32)Rc);goto Done;}
@@ -313,19 +316,20 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   for(J=0;J<5000;J++){Rc=wt_find(&Io,"WCNSS_CTRL",&Chan);if(Rc!=WT_MISSING&&Rc!=WT_WAIT)break;MicroSecondDelay(1000);}
   if(Rc!=WT_OK){Mark(NULL,28,(UINT32)Rc);goto Done;}Mark(NULL,28,Chan.local);
   if(Live){
-    /* Windows is the first APPS opener. The peer does not reliably return
-     * to OPENING after closing a preboot version session. */
-    UINT32 Local=Read32(NULL,Io.base+Chan.local);
-    UINT32 Remote=Read32(NULL,Io.base+Chan.remote);
-    Mark(NULL,58,Local);
-    Mark(NULL,59,Remote);
-    if(Local!=0||Remote>1){Mark(NULL,57,0xfffffffcU);goto Done;}
+    /* Open in UEFI and transfer the empty session to Windows. Windows
+     * sends the first request so it cannot consume a preboot reply. */
+    Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
+    if(Read32(NULL,Io.base+Chan.local+12)!=Read32(NULL,Io.base+Chan.local+16)||
+       Read32(NULL,Io.base+Chan.remote+12)!=Read32(NULL,Io.base+Chan.remote+16)){
+      Mark(NULL,57,0xfffffffcU);goto Done;
+    }
     /* Keep PAS metadata reserved and existing power/clock votes intact.
      * This deliberately transfers only a version-query opportunity, not
      * a production power lifecycle. Cold power-off is required afterward.
      * Do not enable this on any other image or with another SMD owner. */
     FreePool(Data);FreePool(LiveMarker);
-    mReport[1]=5;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
+    mReport[7]=Chan.local;
+    mReport[1]=6;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
     return;
   }
   Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
