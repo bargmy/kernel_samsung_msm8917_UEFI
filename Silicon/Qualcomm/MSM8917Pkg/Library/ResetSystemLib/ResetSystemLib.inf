@@ -2,7 +2,7 @@
   INF_VERSION                    = 0x00010019
   BASE_NAME                      = ResetSystemLib
   FILE_GUID                      = d8344f4d-135c-4e24-95c3-7b93894146f3
-  MODULE_TYPE                    = BASE
+  MODULE_TYPE                    = DXE_RUNTIME_DRIVER
   VERSION_STRING                 = 1.0
   LIBRARY_CLASS                  = HwResetSystemLib|DXE_RUNTIME_DRIVER
   CONSTRUCTOR                    = InitializePlatformReset
