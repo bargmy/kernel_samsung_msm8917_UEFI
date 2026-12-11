@@ -48,6 +48,7 @@ STATIC CONST CHAR8 mLiveMarker[] = "J250F-LIVE-VERSION-ONLY-V1";
 #define CBC_COMPLETE 0x0100000cU
 #define NV_WAIT_FOR_CBC 2U
 #define STOCK_MAC_CFG_SIZE 2108U
+#define LIVE_MAC_OFFSET 1024U
 #define MAC_START_RSP_SIZE 144U
 /* SM-J250F stock J250FXWU2ATL1 system firmware, without repackaging. */
 STATIC CONST UINT8 mStockNvSha256[32] = {
@@ -281,7 +282,7 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
       Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
       if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
       Mark(NULL,44,(UINT32)NvSize);
-      S=Live?EFI_NOT_FOUND:ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
+      S=ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
       if(S!=EFI_NOT_FOUND){
         if(EFI_ERROR(S)||MacSize!=STOCK_MAC_CFG_SIZE||!Sha256HashAll(MacCfg,MacSize,Digest)||
            CompareMem(Digest,mStockMacCfgSha256,sizeof(Digest))!=0){Mark(NULL,50,0xffffffffU);goto Done;}
@@ -329,13 +330,26 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
        Read32(NULL,Io.base+Chan.remote+12)!=Read32(NULL,Io.base+Chan.remote+16)){
       Mark(NULL,57,0xfffffffcU);goto Done;
     }
+    if(MacCfg){
+      Rc=wt_open(&Io,&Wlan);Mark(NULL,51,(UINT32)Rc);if(Rc)goto Done;
+      if(Read32(NULL,Io.base+Wlan.local+12)!=Read32(NULL,Io.base+Wlan.local+16)||
+         Read32(NULL,Io.base+Wlan.remote+12)!=Read32(NULL,Io.base+Wlan.remote+16)){
+        Mark(NULL,57,0xfffffffbU);goto Done;
+      }
+      UINT32 *Config=(VOID *)(UINTN)(REPORT_ADDR+LIVE_MAC_OFFSET);
+      Config[0]=Wlan.local;
+      Config[1]=(UINT32)MacSize;
+      CopyMem(Config+2,MacCfg,MacSize);
+      WriteBackInvalidateDataCacheRange(Config,8+MacSize);
+      FreePool(MacCfg);
+    }
     /* Keep PAS metadata reserved and existing power/clock votes intact.
      * This deliberately transfers only a version-query opportunity, not
      * a production power lifecycle. Cold power-off is required afterward.
      * Do not enable this on any other image or with another SMD owner. */
     FreePool(Data);FreePool(LiveMarker);FreePool(Packet);FreePool(Nv);
     mReport[7]=Chan.local;
-    mReport[1]=6;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
+    mReport[1]=MacSize?7:6;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
     return;
   }
   Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
