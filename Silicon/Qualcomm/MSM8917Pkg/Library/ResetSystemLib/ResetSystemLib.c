@@ -10,128 +10,177 @@
 **/
 #include <PiDxe.h>
 
-#include <Library/BaseLib.h>
+#include <Guid/EventGroup.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
-#include <Library/DebugLib.h>
 #include <Library/ResetSystemLib.h>
-#include <Library/UefiBootServicesTableLib.h>
 #include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeLib.h>
 
-#include <Protocol/QcomPmic.h>
+#define PS_HOLD                 0x004AB000U
+#define SPMI_BASE               0x02000000U
+#define SPMI_CHANNEL_MAP        0xF800U
+#define PON_ENABLE              0x80U
+#define PON_TYPE                0x5AU
+#define PON_CONTROL             0x5BU
+#define PS_HOLD_SHUTDOWN        0x04U
+#define PS_HOLD_COLD_RESET      0x07U
+#define PS_HOLD_WARM_RESET      0x01U
 
-// PS_HOLD REgisters
-#define PS_HOLD            0x004AB000
-#define PS_HOLD_RESET_CTL  0x85A
-#define PS_HOLD_RESET_CTL2 0x85B
+static VOID *mPsHold;
+static VOID *mPonRead;
+static VOID *mPonWrite;
+static BOOLEAN mReady;
 
-// PS_HOLD Reset Types
-#define PS_HOLD_SHUTDOWN   0x4
-#define PS_HOLD_COLD_RESET 0x7
-#define PS_HOLD_WARM_RESET 0x1
-
-EFI_STATUS
-ConfigureResetType(UINT8 ResetType)
+static EFI_STATUS
+MapRuntimePage (UINTN Address)
 {
-  EFI_STATUS          Status;
-  QCOM_PMIC_PROTOCOL *mPm8x41Protocol;
-
-  // Locate Pm8x41 Protocol
-  Status = gBS->LocateProtocol(&gQcomPmicProtocolGuid, NULL, (VOID *)&mPm8x41Protocol);
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR Descriptor;
+  EFI_STATUS Status = gDS->GetMemorySpaceDescriptor (Address, &Descriptor);
   if (EFI_ERROR (Status)) {
-    goto exit;
+    return Status;
   }
-
-  // Disable PS_HOLD_RESET
-  Status = mPm8x41Protocol->WriteReg(PS_HOLD_RESET_CTL2, 0);
+  if (Descriptor.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Address,
+                   EFI_PAGE_SIZE, EFI_MEMORY_UC | EFI_MEMORY_RUNTIME);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  } else if (Descriptor.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) {
+    return EFI_UNSUPPORTED;
+  }
+  Status = gDS->GetMemorySpaceDescriptor (Address, &Descriptor);
   if (EFI_ERROR (Status)) {
-    goto exit;
+    return Status;
   }
-
-  // Wait a Bit before Continue to Shutdown
-  MicroSecondDelay(300);
-
-  // Configure Reset Type
-  Status = mPm8x41Protocol->WriteReg(PS_HOLD_RESET_CTL, ResetType);
-  if (EFI_ERROR (Status)) {
-    goto exit;
+  if (!(Descriptor.Capabilities & EFI_MEMORY_RUNTIME)) {
+    Status = gDS->SetMemorySpaceCapabilities (Address, EFI_PAGE_SIZE,
+                   Descriptor.Capabilities | EFI_MEMORY_RUNTIME);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
   }
-
-  // Enable PS_HOLD_RESET
-  Status = mPm8x41Protocol->WriteReg(PS_HOLD_RESET_CTL2, (1 << 7));
-
-exit:
-  return Status;
+  return gDS->SetMemorySpaceAttributes (Address, EFI_PAGE_SIZE,
+                (Descriptor.Attributes & ~(EFI_MEMORY_UC | EFI_MEMORY_WC |
+                   EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE)) |
+                EFI_MEMORY_UC | EFI_MEMORY_RUNTIME);
 }
 
-/**
-  This function causes a system-wide reset (cold reset), in which
-  all circuitry within the system returns to its initial state. This type of reset
-  is asynchronous to system operation and operates without regard to
-  cycle boundaries.
+static VOID EFIAPI
+ConvertResetRegisters (EFI_EVENT Event, VOID *Context)
+{
+  EFI_STATUS HoldStatus = EfiConvertPointer (0, &mPsHold);
+  EFI_STATUS ReadStatus = EfiConvertPointer (0, &mPonRead);
+  EFI_STATUS WriteStatus = EfiConvertPointer (0, &mPonWrite);
+  mReady = !EFI_ERROR (HoldStatus) && !EFI_ERROR (ReadStatus) && !EFI_ERROR (WriteStatus);
+}
 
-  If this function returns, it means that the system does not support cold reset.
-**/
-VOID
-EFIAPI
+EFI_STATUS EFIAPI
+InitializePlatformReset (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
+{
+  EFI_EVENT Event;
+  if (MmioRead32 (SPMI_BASE + 0xF000U) < 0x20010000U) {
+    return EFI_SUCCESS;
+  }
+
+  for (UINTN Channel = 0; Channel < 256; ++Channel) {
+    if ((MmioRead32 (SPMI_BASE + SPMI_CHANNEL_MAP + Channel * 4U) & 0xFFF00U) != 0x800U) {
+      continue;
+    }
+    UINTN Read = SPMI_BASE + 0xC00000U + Channel * 0x8000U;
+    UINTN Write = SPMI_BASE + 0x400000U + Channel * 0x8000U;
+    if (EFI_ERROR (MapRuntimePage (Read)) || EFI_ERROR (MapRuntimePage (Write)) ||
+        EFI_ERROR (MapRuntimePage (PS_HOLD))) {
+      return EFI_SUCCESS;
+    }
+    mPsHold = (VOID *)(UINTN)PS_HOLD;
+    mPonRead = (VOID *)Read;
+    mPonWrite = (VOID *)Write;
+    EFI_STATUS Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
+                         ConvertResetRegisters, NULL, &gEfiEventVirtualAddressChangeGuid,
+                         &Event);
+    mReady = !EFI_ERROR (Status);
+    break;
+  }
+  return EFI_SUCCESS;
+}
+
+static BOOLEAN
+TransferPon (UINT8 Register, UINT8 *Value, BOOLEAN Write)
+{
+  UINTN Base = (UINTN)(Write ? mPonWrite : mPonRead);
+  if (Write) {
+    MmioWrite32 (Base + 0x10U, *Value);
+  }
+  MmioWrite32 (Base + 4U, 0);
+  MmioWrite32 (Base, (Write ? 0U : (1U << 27)) | (0x08U << 12) | ((UINT32)Register << 4));
+
+  for (UINTN Attempt = 0; Attempt < 4096; ++Attempt) {
+    UINT32 Status = MmioRead32 (Base + 8U);
+    if (Status == 0) {
+      continue;
+    }
+    if (Status != 1) {
+      return FALSE;
+    }
+    if (!Write) {
+      *Value = (UINT8)MmioRead32 (Base + 0x18U);
+    }
+    return TRUE;
+  }
+  return FALSE;
+}
+
+static VOID
+ResetWithPon (UINT8 ResetType)
+{
+  UINT8 SavedControl;
+  UINT8 SavedType;
+  if (!mReady || !TransferPon (PON_CONTROL, &SavedControl, FALSE) ||
+      !TransferPon (PON_TYPE, &SavedType, FALSE)) {
+    return;
+  }
+
+  UINT8 Control = SavedControl & ~PON_ENABLE;
+  if (!TransferPon (PON_CONTROL, &Control, TRUE)) {
+    return;
+  }
+  MicroSecondDelay (500);
+
+  UINT8 Type = (SavedType & ~0xFU) | ResetType;
+  Control = SavedControl | PON_ENABLE;
+  if (TransferPon (PON_TYPE, &Type, TRUE) &&
+      TransferPon (PON_CONTROL, &Control, TRUE)) {
+    MmioWrite32 ((UINTN)mPsHold, 0);
+    MicroSecondDelay (100000);
+  }
+
+  /* Restore the PON configuration if the requested power transition failed. */
+  Control = SavedControl & ~PON_ENABLE;
+  if (TransferPon (PON_CONTROL, &Control, TRUE)) {
+    MicroSecondDelay (500);
+    TransferPon (PON_TYPE, &SavedType, TRUE);
+    TransferPon (PON_CONTROL, &SavedControl, TRUE);
+  }
+}
+
+VOID EFIAPI
 ResetCold (VOID)
 {
-  EFI_STATUS Status;
-
-  // Configure Reset Type
-  Status = ConfigureResetType(PS_HOLD_COLD_RESET);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "Failed to Configure Reset Type! Status = %r\n", Status));
-    return;
-  }
-
-  // Drop PS_HOLD
-  MmioWrite32(PS_HOLD, 0);
+  ResetWithPon (PS_HOLD_COLD_RESET);
 }
 
-/**
-  This function causes a system-wide initialization (warm reset), in which all processors
-  are set to their initial state. Pending cycles are not corrupted.
-
-  If this function returns, it means that the system does not support warm reset.
-**/
-VOID
-EFIAPI
+VOID EFIAPI
 ResetWarm (VOID)
 {
-  EFI_STATUS Status;
-
-  // Configure Reset Type
-  Status = ConfigureResetType(PS_HOLD_WARM_RESET);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "Failed to Configure Reset Type! Status = %r\n", Status));
-    return;
-  }
-
-  // Drop PS_HOLD
-  MmioWrite32(PS_HOLD, 0);
+  ResetWithPon (PS_HOLD_WARM_RESET);
 }
 
-/**
-  This function causes the system to enter a power state equivalent
-  to the ACPI G2/S5 or G3 states.
-
-  If this function returns, it means that the system does not support shutdown reset.
-**/
-VOID
-EFIAPI
+VOID EFIAPI
 ResetShutdown (VOID)
 {
-  EFI_STATUS Status;
-  
-  // Configure Reset Type
-  Status = ConfigureResetType(PS_HOLD_SHUTDOWN);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "Failed to Configure Reset Type! Status = %r\n", Status));
-    return;
-  }
-
-  // Drop PS_HOLD
-  MmioWrite32(PS_HOLD, 0);
+  ResetWithPon (PS_HOLD_SHUTDOWN);
 }
 
 /**
