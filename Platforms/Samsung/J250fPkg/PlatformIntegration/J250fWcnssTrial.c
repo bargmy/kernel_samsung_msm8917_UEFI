@@ -25,7 +25,6 @@
 #define TRIAL_MAGIC 0x33574E4AU /* JNW3 */
 #define LIVE_STAGE 56U
 #define LIVE_VALUE 0x4556494CU /* LIVE */
-#define LIVE_VERSION 0x02010501U
 #define LIVE_SMEM_BASE 0x86300000U
 #define LIVE_SMEM_SIZE 0x00100000U
 /* Experimental handoff is doubly opt-in: trial image plus exact marker. */
@@ -313,29 +312,25 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
    * No SMP2P allocation is guessed; if the remote needs it, stage 28 times out. */
   for(J=0;J<5000;J++){Rc=wt_find(&Io,"WCNSS_CTRL",&Chan);if(Rc!=WT_MISSING&&Rc!=WT_WAIT)break;MicroSecondDelay(1000);}
   if(Rc!=WT_OK){Mark(NULL,28,(UINT32)Rc);goto Done;}Mark(NULL,28,Chan.local);
-  Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
-  Rc=wt_version(&Io,&Chan,&Version);if(Rc){Mark(NULL,30,(UINT32)Rc);goto Done;}
-  mReport[7]=Version;Mark(NULL,30,Version);
   if(Live){
-    /* Version-only handoff. No NV, WLAN_CTRL, MAC or DMA. Leave the peer
-     * powered only when the APPS channel has been closed and the remote
-     * side is closed or waiting for a fresh opener. Never inherit OPENED. */
-    if(Version!=LIVE_VERSION){Mark(NULL,57,0xfffffffdU);goto Done;}
-    Rc=wt_close(&Io,&Chan);Mark(NULL,31,(UINT32)Rc);if(Rc)goto Done;
-    for(J=0;J<2000;J++){
-      UINT32 Remote=Read32(NULL,Io.base+Chan.remote);
-      if(Read32(NULL,Io.base+Chan.local)==0&&(Remote==0||Remote==1))break;
-      MicroSecondDelay(1000);
-    }
-    if(J==2000){Mark(NULL,57,0xfffffffcU);goto Done;}
+    /* Windows is the first APPS opener. The peer does not reliably return
+     * to OPENING after closing a preboot version session. */
+    UINT32 Local=Read32(NULL,Io.base+Chan.local);
+    UINT32 Remote=Read32(NULL,Io.base+Chan.remote);
+    Mark(NULL,58,Local);
+    Mark(NULL,59,Remote);
+    if(Local!=0||Remote>1){Mark(NULL,57,0xfffffffcU);goto Done;}
     /* Keep PAS metadata reserved and existing power/clock votes intact.
      * This deliberately transfers only a version-query opportunity, not
      * a production power lifecycle. Cold power-off is required afterward.
      * Do not enable this on any other image or with another SMD owner. */
     FreePool(Data);FreePool(LiveMarker);
-    mReport[1]=4;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
+    mReport[1]=5;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
     return;
   }
+  Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
+  Rc=wt_version(&Io,&Chan,&Version);if(Rc){Mark(NULL,30,(UINT32)Rc);goto Done;}
+  mReport[7]=Version;Mark(NULL,30,Version);
   if(Nv){
     Rc=Version==0x02010501U?SendStockNv(&Io,&Chan,Nv,Packet,&Wlan):WT_UNSUPPORTED;
     Mark(NULL,48,(UINT32)Rc);
