@@ -33,7 +33,7 @@ def main():
         temp = Path(directory)
         linker_script = temp / "cpu1.ld"
         elf, binary = (temp / f"cpu1.{extension}" for extension in ("elf", "bin"))
-        sources = ("Cpu1MonPayload.c", "Cpu1SdccPower.c", "Cpu1SdccCommandTrace.c", "Cpu1Battery.c",
+        sources = ("Cpu1MonPayload.c", "Cpu1SdccPower.c", "Cpu1SdccCommandTrace.c",
                    "Core/j250f_emmc.c", "Core/j250f_board.c")
         objects = []
         linker_script.write_text(LINKER_SCRIPT, encoding="ascii")

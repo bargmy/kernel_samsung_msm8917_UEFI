@@ -5,7 +5,6 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <stdint.h>
-#include <Protocol/J250fButtonState.h>
 #include <Protocol/J250fFrameBuffer.h>
 #include "J250fSdccTrace.h"
 
@@ -158,7 +157,6 @@ typedef struct {
 
 void cpu1_main(volatile CPU1_MAILBOX *mbox);
 int cpu1_service_sdcc_power(uint32_t counter_hz);
-void cpu1_sample_battery(uint32_t counter_hz);
 void cpu1_trace_sdcc_commands(uint32_t tick, uint32_t counter_hz);
 
 __attribute__((section(".text.entry"), naked))
@@ -669,18 +667,11 @@ static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
   if ((mmio_read(TLMM_BASE + GPIO_VOL_UP * 0x1000U + 4U) & 1U) == 0U)
     cur |= 1U;
   uint8_t pon_status;
-  if (spmi_pon_transfer(spmi_ch, 0x10U, &pon_status, 0)) {
-    if (pon_status & 2U)
-      cur |= J250F_BUTTON_DOWN;
-    if (pon_status & 1U)
-      cur |= J250F_BUTTON_POWER;
-  } else {
-    cur |= *prev_mask & (J250F_BUTTON_DOWN | J250F_BUTTON_POWER);
-  }
+  if (spmi_pon_transfer(spmi_ch, 0x10U, &pon_status, 0) && (pon_status & 2U))
+    cur |= 2U;
   if ((mmio_read(TLMM_BASE + GPIO_HOME * 0x1000U + 4U) & 1U) == 0U)
     cur |= 4U;
 
-  mmio_write(J250F_BUTTON_ADDRESS, J250F_BUTTON_VALID | cur);
   uint8_t pressed = cur & (uint8_t)(~(*prev_mask));
   *prev_mask = cur;
   for (uint32_t i = 0U; i < 3U; i++) {
@@ -709,16 +700,11 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t btn_ticks;
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
-  uint32_t last_battery_tick = 0;
   uint32_t last_sdcc_tick = 0;
   uint32_t display_row = 0;
   uint32_t spmi_ch;
   uint8_t btn_prev = 0;
   uint8_t btn_seq = 0;
-  mmio_write(J250F_BUTTON_ADDRESS, 0U);
-  mmio_write(0xD8007008U, 0U);
-  mmio_write(0xD800700CU, 0xFFFFFFFFU);
-  mmio_write(0xD8007010U, 0U);
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 3;
@@ -788,14 +774,6 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         log_event(0x434E524BU /* "KRNC" */, kbug, kcpus, kticks, kproc);
       }
     }
-    if (kbase != 0U && lo - last_btn_tick >= btn_ticks) {
-      last_btn_tick = lo;
-      buttons_poll(spmi_ch, &btn_prev, &btn_seq);
-    }
-    if (kbase != 0U && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
-      last_battery_tick = lo;
-      cpu1_sample_battery(counter_hz);
-    }
     dsb_sy();
 
     if (!usb_started) {
@@ -816,6 +794,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         last_row_tick = lo;
         if (++display_row == J250F_SHADOW_HEIGHT)
           display_row = 0;
+      }
+      if (kbase != 0U && lo - last_btn_tick >= btn_ticks) {
+        last_btn_tick = lo;
+        buttons_poll(spmi_ch, &btn_prev, &btn_seq);
       }
     }
   }

@@ -19,8 +19,6 @@
 #include "J250fEmmcAml.h"
 #endif
 #include "J250fTouchAml.h"
-#include "J250fButtonsAml.h"
-#include "J250fBatteryAml.h"
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
 #include <Library/CacheMaintenanceLib.h>
@@ -480,12 +478,6 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mTouchSsdt, sizeof(mTouchSsdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] Touch SSDT install: %r\n", Status));
-
-  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mButtonsSsdt, sizeof(mButtonsSsdt), &Key);
-  DEBUG((DEBUG_WARN, "[ACPI] Physical keys SSDT install: %r\n", Status));
-
-  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mBatterySsdt, sizeof(mBatterySsdt), &Key);
-  DEBUG((DEBUG_WARN, "[ACPI] Battery SSDT install: %r\n", Status));
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
   *(volatile UINT32 *)(UINTN)J250F_INPUT_MAILBOX = 0;
