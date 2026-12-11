@@ -6,6 +6,7 @@
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
 #include <Guid/EventGroup.h>
 #include <Library/ArmSmcLib.h>
+#include <Library/BaseCryptLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
@@ -34,6 +35,19 @@
 #define CRYPTO_AHB 0x01816024U
 #define CLOCK_VOTE 0x01845004U
 #define CRYPTO_MASK 7U
+#define STOCK_NV_SIZE 29816U
+#define NV_FRAGMENT_SIZE 3072U
+#define NV_REQUEST 0x01000002U
+#define NV_RESPONSE 0x01000003U
+#define CBC_COMPLETE 0x0100000cU
+#define NV_WAIT_FOR_CBC 2U
+/* SM-J250F stock J250FXWU2ATL1 system firmware, without repackaging. */
+STATIC CONST UINT8 mStockNvSha256[32] = {
+  0x97,0x37,0xfe,0x2c,0x3f,0x47,0xff,0x42,
+  0x0d,0xee,0x6e,0xb6,0x75,0xd4,0xf2,0xd7,
+  0xf5,0xd0,0xa1,0xc4,0xa5,0xe8,0x32,0x1d,
+  0x56,0x0e,0x0d,0xb5,0x3f,0x73,0xb5,0xca
+};
 extern EFI_STATUS J250fRpmGetSmem(UINTN *Base,UINT32 *Size);
 extern EFI_STATUS J250fWcnssTrialSharedL5(VOID);
 STATIC volatile UINT32 *mReport;
@@ -78,7 +92,7 @@ STATIC UINT32 Scm(UINT32 Fn,UINT32 Info,UINT32 A,UINT32 B,UINT32 C,UINT32 *Secur
 }
 STATIC BOOLEAN CallOk(UINT32 Fn,UINT32 Info,UINT32 A,UINT32 B,UINT32 C){UINT32 Secure;return Scm(Fn,Info,A,B,C,&Secure)==0&&Secure==0;}
 STATIC BOOLEAN Available(UINT32 Fn){UINT32 Secure;return Scm(PAS_QUERY,1,Fn,0,0,&Secure)==0&&Secure==1;}
-STATIC EFI_STATUS ReadImage(VOID **Data,UINTN *Size){
+STATIC EFI_STATUS ReadFile(CONST CHAR16 *Name,UINTN Limit,VOID **Data,UINTN *Size){
   EFI_HANDLE *Handles=NULL;UINTN Count=0,J;EFI_STATUS S;*Data=NULL;*Size=0;
   S=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&Count,&Handles);
   if(EFI_ERROR(S))return S;S=EFI_NOT_FOUND;
@@ -86,13 +100,83 @@ STATIC EFI_STATUS ReadImage(VOID **Data,UINTN *Size){
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;EFI_FILE_PROTOCOL *Root,*File;VOID *P;UINTN N;
     if(EFI_ERROR(gBS->HandleProtocol(Handles[J],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&Fs)))continue;
     if(EFI_ERROR(Fs->OpenVolume(Fs,&Root)))continue;
-    S=Root->Open(Root,&File,L"\\J250F-WCNSS-TRIAL.bin",EFI_FILE_MODE_READ,0);Root->Close(Root);
+    S=Root->Open(Root,&File,(CHAR16 *)Name,EFI_FILE_MODE_READ,0);Root->Close(Root);
     if(EFI_ERROR(S)){S=EFI_NOT_FOUND;continue;}
-    P=AllocatePool(MAX_IMAGE+1U);if(!P){File->Close(File);S=EFI_OUT_OF_RESOURCES;break;}
-    N=MAX_IMAGE+1U;S=File->Read(File,&N,P);File->Close(File);
-    if(EFI_ERROR(S)||N>MAX_IMAGE){FreePool(P);if(!EFI_ERROR(S))S=EFI_BAD_BUFFER_SIZE;break;}
+    P=AllocatePool(Limit+1U);if(!P){File->Close(File);S=EFI_OUT_OF_RESOURCES;break;}
+    N=Limit+1U;S=File->Read(File,&N,P);File->Close(File);
+    if(EFI_ERROR(S)||N>Limit){FreePool(P);if(!EFI_ERROR(S))S=EFI_BAD_BUFFER_SIZE;break;}
     *Data=P;*Size=N;S=EFI_SUCCESS;break;
   }FreePool(Handles);return S;
+}
+
+STATIC int WaitForWlanControl(CONST struct wt_io *Io){
+  struct wt_chan Wlan = {0};
+  int Rc;
+  for (UINTN Attempt = 0; Attempt < 5000; ++Attempt) {
+    Rc = wt_find(Io,"WLAN_CTRL",&Wlan);
+    if (Rc == WT_OK) {
+      Mark(NULL,47,Wlan.local);
+      return WT_OK;
+    }
+    if (Rc != WT_WAIT && Rc != WT_MISSING) return Rc;
+    MicroSecondDelay(1000);
+  }
+  return WT_TIMEOUT;
+}
+
+STATIC int SendStockNv(CONST struct wt_io *Io,struct wt_chan *Chan,
+                       CONST UINT8 *Nv,UINT8 *Packet){
+  UINT32 Length,Header[4],Bytes,Offset = 4;
+  UINT32 Fragment = 0;
+  BOOLEAN Acknowledged = FALSE,CbcDone = FALSE;
+  int Rc;
+  while (Offset < STOCK_NV_SIZE) {
+    Bytes = MIN(NV_FRAGMENT_SIZE,STOCK_NV_SIZE - Offset);
+    Header[0] = NV_REQUEST;
+    Header[1] = sizeof(Header) + Bytes;
+    Header[2] = Fragment;
+    if (Offset + Bytes == STOCK_NV_SIZE) Header[2] |= BIT16;
+    Header[3] = Bytes;
+    CopyMem(Packet,Header,sizeof(Header));
+    CopyMem(Packet + sizeof(Header),Nv + Offset,Bytes);
+    for (UINTN Attempt = 0; ; ++Attempt) {
+      Rc = wt_send(Io,Chan,Packet,Header[1]);
+      if (Rc == WT_OK) break;
+      if (Rc != WT_WAIT) return Rc;
+      if (Attempt == 1999) return WT_TIMEOUT;
+      MicroSecondDelay(1000);
+    }
+    Offset += Bytes;
+    ++Fragment;
+  }
+  Mark(NULL,45,Fragment);
+  for (UINTN Attempt = 0; Attempt < 8000; ++Attempt) {
+    Rc = wt_receive(Io,Chan,Packet,NV_FRAGMENT_SIZE + sizeof(Header),&Length);
+    if (Rc == WT_WAIT) {
+      MicroSecondDelay(1000);
+      continue;
+    }
+    if (Rc != WT_OK) return Rc;
+    if (Length < 8 || ReadUnaligned32((CONST UINT32 *)(Packet + 4)) != Length) return WT_BAD;
+    switch (ReadUnaligned32((CONST UINT32 *)Packet)) {
+      case NV_RESPONSE:
+        if (Length != 9) return WT_BAD;
+        Mark(NULL,46,Packet[8]);
+        if (Packet[8] != 1 && Packet[8] != NV_WAIT_FOR_CBC) return WT_UNSUPPORTED;
+        Acknowledged = TRUE;
+        if (Packet[8] == 1) CbcDone = TRUE;
+        break;
+      case CBC_COMPLETE:
+        if (Length != 8) return WT_BAD;
+        Mark(NULL,49,0);
+        CbcDone = TRUE;
+        break;
+      default:
+        break;
+    }
+    if (Acknowledged && CbcDone) return WaitForWlanControl(Io);
+  }
+  return WT_TIMEOUT;
 }
 STATIC EFI_STATUS CryptoOn(UINT32 *Saved){UINTN J;
   if((MmioRead32(CRYPTO_CFG)&0x371fU)!=0x109U)return EFI_UNSUPPORTED;
@@ -106,13 +190,22 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   struct wt_power Power={NULL,Read32,Write32,Vote,SharedL5,Delay,Mark};
   struct wt_power_state Ps={0};struct wt_chan Chan={0};
   EFI_PHYSICAL_ADDRESS Metadata=0xffffffffU;UINTN Pages=0,Base=0,Size=0,J;
-  VOID *Data=NULL;UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE;
+  VOID *Data=NULL,*Nv=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0;
+  UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE;
   (VOID)Unused;gBS->CloseEvent(Event);
   if(!Reserved(REPORT_ADDR,REPORT_WORDS*4U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
   mReport=(VOID *)(UINTN)REPORT_ADDR;ZeroMem((VOID *)mReport,REPORT_WORDS*4U);mReport[0]=TRIAL_MAGIC;mReport[1]=3;Mark(NULL,1,0);
-  S=ReadImage(&Data,&Size);if(EFI_ERROR(S)){Mark(NULL,2,(UINT32)S);return;}
+  S=ReadFile(L"\\J250F-WCNSS-TRIAL.bin",MAX_IMAGE,&Data,&Size);if(EFI_ERROR(S)){Mark(NULL,2,(UINT32)S);return;}
   Mark(NULL,3,(UINT32)Size);
   Rc=wcnss_parse_package(Data,Size,&Image);if(Rc){Mark(NULL,4,(UINT32)Rc);goto Done;}
+  S=ReadFile(L"\\J250F-WCNSS-NV.bin",STOCK_NV_SIZE,&Nv,&NvSize);
+  if(S!=EFI_NOT_FOUND){
+    if(EFI_ERROR(S)||NvSize!=STOCK_NV_SIZE||!Sha256HashAll(Nv,NvSize,Digest)||
+       CompareMem(Digest,mStockNvSha256,sizeof(Digest))!=0){Mark(NULL,44,0xffffffffU);goto Done;}
+    Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
+    if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
+    Mark(NULL,44,(UINT32)NvSize);
+  }
   if(!Reserved(WCNSS_FW_BASE,WCNSS_FW_SIZE)){Mark(NULL,5,0xffffffffU);goto Done;}
   Mark(NULL,5,Image.plan.size);
   S=J250fRpmGetSmem(&Base,&Io.size);if(EFI_ERROR(S)||Base>MAX_UINT32){Mark(NULL,6,(UINT32)S);goto Done;}
@@ -143,6 +236,10 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;
   Rc=wt_version(&Io,&Chan,&Version);if(Rc){Mark(NULL,30,(UINT32)Rc);goto Done;}
   mReport[7]=Version;Mark(NULL,30,Version);
+  if(Nv){
+    Rc=Version==0x02010501U?SendStockNv(&Io,&Chan,Nv,Packet):WT_UNSUPPORTED;
+    Mark(NULL,48,(UINT32)Rc);
+  }
   /* Do not continue into a new Windows session with this experimental peer
    * running. Leave all RF calibration and the data plane untouched. */
 Done:
@@ -150,6 +247,8 @@ Done:
   if(NeedStop){StopOk=CallOk(PAS_STOP,1,WCNSS_PAS_ID,0,0);Secure=mReport[6];Mark(NULL,32,StopOk?0:Secure?Secure:0xffffffffU);}
   if(StopOk){wt_restore_pins(&Power,&Ps);if(Pages)gBS->FreePages(Metadata,Pages);if(Clocks)MmioAnd32(CLOCK_VOTE,~(CRYPTO_MASK&~Saved));}
   if(Data)FreePool(Data);
+  if(Packet)FreePool(Packet);
+  if(Nv)FreePool(Nv);
   if(!StopOk){Mark(NULL,34,0xffffffffU);/* Never hand a partially started radio to Windows. */
     gRT->ResetSystem(EfiResetShutdown,EFI_DEVICE_ERROR,0,NULL);CpuDeadLoop();}
   Mark(NULL,33,mReport[7]?1:0);

@@ -17,12 +17,14 @@
   MdePkg/MdePkg.dec
   ArmPkg/ArmPkg.dec
   QcomPkg/QcomPkg.dec
+  CryptoPkg/CryptoPkg.dec
   J250fPkg/J250fPkg.dec
 [LibraryClasses]
   UefiDriverEntryPoint
   UefiBootServicesTableLib
   IoLib
   BaseLib
+  BaseCryptLib
   BaseMemoryLib
   TimerLib
   SerialPortLib
