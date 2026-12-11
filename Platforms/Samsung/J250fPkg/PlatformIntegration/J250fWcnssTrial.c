@@ -41,12 +41,21 @@
 #define NV_RESPONSE 0x01000003U
 #define CBC_COMPLETE 0x0100000cU
 #define NV_WAIT_FOR_CBC 2U
+#define STOCK_MAC_CFG_SIZE 2108U
+#define MAC_START_RSP_SIZE 144U
 /* SM-J250F stock J250FXWU2ATL1 system firmware, without repackaging. */
 STATIC CONST UINT8 mStockNvSha256[32] = {
   0x97,0x37,0xfe,0x2c,0x3f,0x47,0xff,0x42,
   0x0d,0xee,0x6e,0xb6,0x75,0xd4,0xf2,0xd7,
   0xf5,0xd0,0xa1,0xc4,0xa5,0xe8,0x32,0x1d,
   0x56,0x0e,0x0d,0xb5,0x3f,0x73,0xb5,0xca
+};
+/* J250FXWU2ATL1 startup TLVs, with a locally administered test MAC. */
+STATIC CONST UINT8 mStockMacCfgSha256[32] = {
+  0x40,0x84,0x5d,0xa8,0xff,0xf5,0x6a,0xe4,
+  0xfb,0x83,0xf6,0x5b,0xe6,0xfa,0x54,0x88,
+  0xfb,0x2f,0xb3,0x13,0xe6,0x9a,0xdd,0x5e,
+  0x0b,0x2f,0x44,0x2a,0x6f,0xd8,0xc0,0xf8
 };
 extern EFI_STATUS J250fRpmGetSmem(UINTN *Base,UINT32 *Size);
 extern EFI_STATUS J250fWcnssTrialSharedL5(VOID);
@@ -109,13 +118,12 @@ STATIC EFI_STATUS ReadFile(CONST CHAR16 *Name,UINTN Limit,VOID **Data,UINTN *Siz
   }FreePool(Handles);return S;
 }
 
-STATIC int WaitForWlanControl(CONST struct wt_io *Io){
-  struct wt_chan Wlan = {0};
+STATIC int WaitForWlanControl(CONST struct wt_io *Io,struct wt_chan *Wlan){
   int Rc;
   for (UINTN Attempt = 0; Attempt < 5000; ++Attempt) {
-    Rc = wt_find(Io,"WLAN_CTRL",&Wlan);
+    Rc = wt_find(Io,"WLAN_CTRL",Wlan);
     if (Rc == WT_OK) {
-      Mark(NULL,47,Wlan.local);
+      Mark(NULL,47,Wlan->local);
       return WT_OK;
     }
     if (Rc != WT_WAIT && Rc != WT_MISSING) return Rc;
@@ -125,7 +133,7 @@ STATIC int WaitForWlanControl(CONST struct wt_io *Io){
 }
 
 STATIC int SendStockNv(CONST struct wt_io *Io,struct wt_chan *Chan,
-                       CONST UINT8 *Nv,UINT8 *Packet){
+                       CONST UINT8 *Nv,UINT8 *Packet,struct wt_chan *Wlan){
   UINT32 Length,Header[4],Bytes,Offset = 4;
   UINT32 Fragment = 0;
   BOOLEAN Acknowledged = FALSE,CbcDone = FALSE;
@@ -174,9 +182,58 @@ STATIC int SendStockNv(CONST struct wt_io *Io,struct wt_chan *Chan,
       default:
         break;
     }
-    if (Acknowledged && CbcDone) return WaitForWlanControl(Io);
+    if (Acknowledged && CbcDone) return WaitForWlanControl(Io,Wlan);
   }
   return WT_TIMEOUT;
+}
+STATIC int ExchangeMac(CONST struct wt_io *Io,struct wt_chan *Wlan,
+                       UINT8 *Packet,UINT32 RequestSize,UINT32 Type,UINT32 ResponseSize){
+  UINT32 Length;
+  int Rc;
+  for (UINTN Attempt = 0; Attempt < 4000; ++Attempt) {
+    Rc = wt_send(Io,Wlan,Packet,RequestSize);
+    if (Rc == WT_OK) break;
+    if (Rc != WT_WAIT) return Rc;
+    if (Attempt == 3999) return WT_TIMEOUT;
+    MicroSecondDelay(1000);
+  }
+  for (UINTN Attempt = 0; Attempt < 4000; ++Attempt) {
+    Rc = wt_receive(Io,Wlan,Packet,NV_FRAGMENT_SIZE+16U,&Length);
+    if (Rc == WT_WAIT) {
+      MicroSecondDelay(1000);
+      continue;
+    }
+    if (Rc != WT_OK) return Rc;
+    if (Length < 8 || ReadUnaligned32((CONST UINT32 *)(Packet+4)) != Length) return WT_BAD;
+    if (ReadUnaligned16((CONST UINT16 *)Packet) != Type) continue;
+    return Length == ResponseSize ? WT_OK : WT_BAD;
+  }
+  return WT_TIMEOUT;
+}
+
+STATIC int TestMacStart(CONST struct wt_io *Io,struct wt_chan *Wlan,
+                        CONST UINT8 *Config,UINT8 *Packet){
+  UINT32 Header[4] = {0,16+STOCK_MAC_CFG_SIZE,0,STOCK_MAC_CFG_SIZE};
+  int Rc = wt_open(Io,Wlan);
+  Mark(NULL,51,(UINT32)Rc);
+  if (Rc != WT_OK) return Rc;
+  CopyMem(Packet,Header,sizeof(Header));
+  CopyMem(Packet+sizeof(Header),Config,STOCK_MAC_CFG_SIZE);
+  Rc = ExchangeMac(Io,Wlan,Packet,Header[1],1,MAC_START_RSP_SIZE);
+  if (Rc != WT_OK) return Rc;
+  UINT16 Status = ReadUnaligned16((CONST UINT16 *)(Packet+8));
+  Mark(NULL,52,Status);
+  Mark(NULL,53,ReadUnaligned32((CONST UINT32 *)(Packet+12)));
+  if (Status != 0) return WT_UNSUPPORTED;
+  Header[0] = 2;
+  Header[1] = 12;
+  Header[2] = 0;
+  CopyMem(Packet,Header,12);
+  Rc = ExchangeMac(Io,Wlan,Packet,12,3,12);
+  if (Rc != WT_OK) return Rc;
+  Status = (UINT16)ReadUnaligned32((CONST UINT32 *)(Packet+8));
+  Mark(NULL,54,ReadUnaligned32((CONST UINT32 *)(Packet+8)));
+  return Status == 0 ? WT_OK : WT_UNSUPPORTED;
 }
 STATIC EFI_STATUS CryptoOn(UINT32 *Saved){UINTN J;
   if((MmioRead32(CRYPTO_CFG)&0x371fU)!=0x109U)return EFI_UNSUPPORTED;
@@ -188,9 +245,9 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   struct wcnss_image Image;
   struct wt_io Io={NULL,0,0,Read32,Read8,Write32,Write8,Fence,Delay};
   struct wt_power Power={NULL,Read32,Write32,Vote,SharedL5,Delay,Mark};
-  struct wt_power_state Ps={0};struct wt_chan Chan={0};
+  struct wt_power_state Ps={0};struct wt_chan Chan={0},Wlan={0};
   EFI_PHYSICAL_ADDRESS Metadata=0xffffffffU;UINTN Pages=0,Base=0,Size=0,J;
-  VOID *Data=NULL,*Nv=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0;
+  VOID *Data=NULL,*Nv=NULL,*MacCfg=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0,MacSize=0;
   UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE;
   (VOID)Unused;gBS->CloseEvent(Event);
   if(!Reserved(REPORT_ADDR,REPORT_WORDS*4U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
@@ -205,6 +262,12 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
     Packet=AllocatePool(NV_FRAGMENT_SIZE+16U);
     if(!Packet){Mark(NULL,44,0xfffffffeU);goto Done;}
     Mark(NULL,44,(UINT32)NvSize);
+    S=ReadFile(L"\\J250F-WCNSS-MAC.bin",STOCK_MAC_CFG_SIZE,&MacCfg,&MacSize);
+    if(S!=EFI_NOT_FOUND){
+      if(EFI_ERROR(S)||MacSize!=STOCK_MAC_CFG_SIZE||!Sha256HashAll(MacCfg,MacSize,Digest)||
+         CompareMem(Digest,mStockMacCfgSha256,sizeof(Digest))!=0){Mark(NULL,50,0xffffffffU);goto Done;}
+      Mark(NULL,50,(UINT32)MacSize);
+    }
   }
   if(!Reserved(WCNSS_FW_BASE,WCNSS_FW_SIZE)){Mark(NULL,5,0xffffffffU);goto Done;}
   Mark(NULL,5,Image.plan.size);
@@ -237,18 +300,21 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   Rc=wt_version(&Io,&Chan,&Version);if(Rc){Mark(NULL,30,(UINT32)Rc);goto Done;}
   mReport[7]=Version;Mark(NULL,30,Version);
   if(Nv){
-    Rc=Version==0x02010501U?SendStockNv(&Io,&Chan,Nv,Packet):WT_UNSUPPORTED;
+    Rc=Version==0x02010501U?SendStockNv(&Io,&Chan,Nv,Packet,&Wlan):WT_UNSUPPORTED;
     Mark(NULL,48,(UINT32)Rc);
+    if(Rc==WT_OK&&MacCfg){Rc=TestMacStart(&Io,&Wlan,MacCfg,Packet);Mark(NULL,55,(UINT32)Rc);}
   }
-  /* Do not continue into a new Windows session with this experimental peer
-   * running. Leave all RF calibration and the data plane untouched. */
+  /* WAN and WLAN channels remain exclusively owned by the trial until
+   * it closes them and stops the firmware. No scan or DMA is started. */
 Done:
+  if(Wlan.owned)wt_close(&Io,&Wlan);
   if(Chan.owned){Rc=wt_close(&Io,&Chan);Mark(NULL,31,(UINT32)Rc);}
   if(NeedStop){StopOk=CallOk(PAS_STOP,1,WCNSS_PAS_ID,0,0);Secure=mReport[6];Mark(NULL,32,StopOk?0:Secure?Secure:0xffffffffU);}
   if(StopOk){wt_restore_pins(&Power,&Ps);if(Pages)gBS->FreePages(Metadata,Pages);if(Clocks)MmioAnd32(CLOCK_VOTE,~(CRYPTO_MASK&~Saved));}
   if(Data)FreePool(Data);
   if(Packet)FreePool(Packet);
   if(Nv)FreePool(Nv);
+  if(MacCfg)FreePool(MacCfg);
   if(!StopOk){Mark(NULL,34,0xffffffffU);/* Never hand a partially started radio to Windows. */
     gRT->ResetSystem(EfiResetShutdown,EFI_DEVICE_ERROR,0,NULL);CpuDeadLoop();}
   Mark(NULL,33,mReport[7]?1:0);
