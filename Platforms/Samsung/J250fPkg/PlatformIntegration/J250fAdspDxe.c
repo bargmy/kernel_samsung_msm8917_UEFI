@@ -1,0 +1,171 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+#include <Uefi.h>
+#include <Guid/EventGroup.h>
+#include <Library/ArmSmcLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Library/DebugLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/SimpleFileSystem.h>
+
+#define ADSP_BASE              0x8C200000U
+#define ADSP_SIZE              0x01800000U
+#define ADSP_PAS_ID            1U
+#define SCM_CALL_AVAILABLE     0x82000601U
+#define SCM_PAS_INIT_IMAGE     0x02000201U
+#define SCM_PAS_MEM_SETUP      0x02000202U
+#define SCM_PAS_AUTH_RESET     0x02000205U
+#define ADSP_DIAGNOSTICS       0xD8007100U
+
+typedef struct {
+  UINT32 Magic;
+  UINT32 MetadataSize;
+  UINT32 ImageSize;
+  UINT32 Entry;
+} ADSP_IMAGE_HEADER;
+
+STATIC UINT32
+ScmCall (UINT32 Function, UINT32 Info, UINT32 A, UINT32 B, UINT32 C, UINT32 *Result)
+{
+  ARM_SMC_ARGS Args = {0};
+  UINTN Attempt;
+  Args.Arg0 = Function;
+  Args.Arg1 = Info;
+  Args.Arg2 = A;
+  Args.Arg3 = B;
+  Args.Arg4 = C;
+  for (Attempt = 0; Attempt < 64; ++Attempt) {
+    ArmCallSmc (&Args);
+    if (Args.Arg0 != 1) {
+      break;
+    }
+  }
+  *Result = (UINT32)Args.Arg1;
+  return (UINT32)Args.Arg0;
+}
+
+STATIC EFI_STATUS
+ReadExact (EFI_FILE_PROTOCOL *File, VOID *Buffer, UINTN Size)
+{
+  UINTN ReadSize = Size;
+  EFI_STATUS Status = File->Read (File, &ReadSize, Buffer);
+  return EFI_ERROR (Status) ? Status : (ReadSize == Size ? EFI_SUCCESS : EFI_END_OF_FILE);
+}
+
+STATIC EFI_STATUS
+LoadAdsp (EFI_FILE_PROTOCOL *File)
+{
+  ADSP_IMAGE_HEADER Header;
+  EFI_PHYSICAL_ADDRESS Metadata = 0xFFFFFFFFU;
+  EFI_STATUS Status;
+  UINTN Pages;
+  UINT32 Result, ReturnCode;
+  volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
+
+  Diagnostic[0] = SIGNATURE_32 ('A', 'D', 'S', 'P');
+  Diagnostic[1] = 1;
+  Diagnostic[2] = Diagnostic[3] = 0;
+  Status = ReadExact (File, &Header, sizeof (Header));
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (Header.Magic != SIGNATURE_32 ('J', 'A', 'D', '1') ||
+      Header.MetadataSize < 52 || Header.MetadataSize > 0x10000 ||
+      Header.ImageSize != ADSP_SIZE || Header.Entry != ADSP_BASE) {
+    return EFI_COMPROMISED_DATA;
+  }
+  Diagnostic[1] = 2;
+  ReturnCode = ScmCall (SCM_CALL_AVAILABLE, 1, SCM_PAS_INIT_IMAGE, 0, 0, &Result);
+  Diagnostic[2] = ReturnCode;
+  Diagnostic[3] = Result;
+  if (ReturnCode != 0 || Result == 0) {
+    return EFI_UNSUPPORTED;
+  }
+  Pages = EFI_SIZE_TO_PAGES (Header.MetadataSize);
+  Status = gBS->AllocatePages (AllocateMaxAddress, EfiBootServicesData, Pages, &Metadata);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = ReadExact (File, (VOID *)(UINTN)Metadata, Header.MetadataSize);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
+  Diagnostic[1] = 3;
+  ReturnCode = ScmCall (SCM_PAS_INIT_IMAGE, 0x82, ADSP_PAS_ID, (UINT32)Metadata, 0, &Result);
+  Diagnostic[2] = ReturnCode;
+  Diagnostic[3] = Result;
+  if (ReturnCode != 0 || Result != 0) {
+    Status = EFI_DEVICE_ERROR;
+    goto Done;
+  }
+  Diagnostic[1] = 4;
+  ReturnCode = ScmCall (SCM_PAS_MEM_SETUP, 3, ADSP_PAS_ID, ADSP_BASE, ADSP_SIZE, &Result);
+  Diagnostic[2] = ReturnCode;
+  Diagnostic[3] = Result;
+  if (ReturnCode != 0 || Result != 0) {
+    Status = EFI_DEVICE_ERROR;
+    goto Done;
+  }
+  Diagnostic[1] = 5;
+  Status = ReadExact (File, (VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
+  Diagnostic[1] = 6;
+  ReturnCode = ScmCall (SCM_PAS_AUTH_RESET, 1, ADSP_PAS_ID, 0, 0, &Result);
+  Diagnostic[2] = ReturnCode;
+  Diagnostic[3] = Result;
+  Status = (ReturnCode == 0 && Result == 0) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+  if (!EFI_ERROR (Status)) {
+    Diagnostic[1] = 7;
+  }
+
+Done:
+  gBS->FreePages (Metadata, Pages);
+  return Status;
+}
+
+STATIC VOID EFIAPI
+StartAdsp (EFI_EVENT Event, VOID *Context)
+{
+  EFI_HANDLE *Handles;
+  UINTN Count, Index;
+  EFI_STATUS Status;
+  volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
+
+  gBS->CloseEvent (Event);
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                   NULL, &Count, &Handles);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+  for (Index = 0; Index < Count; ++Index) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+    EFI_FILE_PROTOCOL *Root, *File;
+    Status = gBS->HandleProtocol (Handles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
+    if (EFI_ERROR (Status) || EFI_ERROR (Fs->OpenVolume (Fs, &Root))) {
+      continue;
+    }
+    Status = Root->Open (Root, &File, L"\\J250F-ADSP.bin", EFI_FILE_MODE_READ, 0);
+    if (!EFI_ERROR (Status)) {
+      Status = LoadAdsp (File);
+      File->Close (File);
+      Root->Close (Root);
+      Diagnostic[4] = (UINT32)Status;
+      WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
+      DEBUG ((DEBUG_WARN, "J250F ADSP signed firmware: %r\n", Status));
+      break;
+    }
+    Root->Close (Root);
+  }
+  gBS->FreePool (Handles);
+}
+
+EFI_STATUS EFIAPI
+J250fAdspEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
+{
+  EFI_EVENT Event;
+  return gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, StartAdsp, NULL,
+                            &gEfiEventReadyToBootGuid, &Event);
+}

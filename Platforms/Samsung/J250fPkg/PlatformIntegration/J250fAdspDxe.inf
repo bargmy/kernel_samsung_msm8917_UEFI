@@ -1,0 +1,30 @@
+[Defines]
+  INF_VERSION = 0x00010017
+  BASE_NAME = J250fAdspDxe
+  FILE_GUID = 499b2a8f-46da-4fe0-940d-a0015493a8b8
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT = J250fAdspEntry
+
+[Sources]
+  J250fAdspDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  CacheMaintenanceLib
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE
