@@ -717,6 +717,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_btn_tick = 0;
   uint32_t last_battery_tick = 0;
   uint32_t peripherals_ready = 0;
+  uint32_t resetting = 0;
   volatile struct cpu_freq *freq = (volatile struct cpu_freq *)J250F_FREQ_REPORT;
   uint32_t freq_tick = 0, freq_armed = 0;
   zero_mem((void *)freq, sizeof(*freq));
@@ -817,9 +818,13 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       }
     }
     if (kbase != 0U) peripherals_ready = 1;
-    if (peripherals_ready && lo - last_btn_tick >= btn_ticks) {
+    if (!resetting && peripherals_ready && lo - last_btn_tick >= btn_ticks) {
       last_btn_tick = lo;
-      buttons_poll(spmi_ch, &btn_prev, &btn_seq);
+      /* J250fRuntimeBreadcrumb.h: magic JRB1, flags bit 1. The runtime
+         reset service needs exclusive access to the PON observer. */
+      resetting = mmio_read(0xA7FFF000U) == 0x3142524AU &&
+                  (mmio_read(0xA7FFF004U) & 2U);
+      if (!resetting) buttons_poll(spmi_ch, &btn_prev, &btn_seq);
     }
     if (peripherals_ready && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
       last_battery_tick = lo;

@@ -137,9 +137,23 @@ ResetWithPon (UINT8 ResetType)
 {
   UINT8 SavedControl;
   UINT8 SavedType;
-  if (!mReady || !TransferPon (PON_CONTROL, &SavedControl, FALSE) ||
-      !TransferPon (PON_TYPE, &SavedType, FALSE)) {
+  if (!mReady) {
     return;
+  }
+  // CPU1 polls the same PON channel every 20 ms. Give it one full
+  // period to observe the runtime reset flag and finish its last read.
+  if (EfiAtRuntime ()) {
+    MicroSecondDelay (25000);
+  }
+  for (UINTN Attempt = 0; ; ++Attempt) {
+    if (TransferPon (PON_CONTROL, &SavedControl, FALSE) &&
+        TransferPon (PON_TYPE, &SavedType, FALSE)) {
+      break;
+    }
+    if (Attempt == 2) {
+      return;
+    }
+    MicroSecondDelay (100);
   }
 
   UINT8 Control = SavedControl & ~PON_ENABLE;
