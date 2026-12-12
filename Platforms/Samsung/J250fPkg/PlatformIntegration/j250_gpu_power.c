@@ -45,14 +45,21 @@ static int wait_bits(const struct j250_power_ops *p,uint32_t a,uint32_t mask,uin
     }
     return J250_POWER_TIMEOUT;
 }
-static int branch(const struct j250_power_ops *p,uint32_t a,int vote_only)
+static int branch(const struct j250_power_ops *p,J250_GPU_HANDOFF *r,uint32_t a,int vote_only)
 {
     uint32_t n;int rc;
+    /* On failure preserve the branch address and last observed status.
+       Successful handoffs must have zeroed reserved words. */
+    r->Reserved[0]=a;
     if(!vote_only&&(rc=bits(p,a,0,1)))return rc;
     for(n=0;n<POLL_LIMIT;n++){
         uint32_t v=rd(p,a),state=v&0xf0000000U;
         if(v==0xffffffffU)return J250_POWER_READBACK;
-        if(state==0||state==0x20000000U)return 0;
+        if(state==0||state==0x20000000U){
+            r->Reserved[0]=r->Reserved[1]=0;
+            return 0;
+        }
+        r->Reserved[1]=v;
         p->delay_us(p->context,1);
     }
     return J250_POWER_TIMEOUT;
@@ -118,23 +125,26 @@ int j250_gpu_prepare_platform(const struct j250_power_ops *p,J250_GPU_HANDOFF *r
        (rc=wait_bits(p,GFX_CMD,1U<<31,0)))return fail(r,rc);
     if((rd(p,GFX_CFG)&0x371FU)!=0x107U)return fail(r,J250_POWER_READBACK);
     r->CoreClockHz=200000000U;r->Stage=6;
-    if((rc=bits(p,SMMU_VOTE,0,SMMU_BITS)))return fail(r,rc);
-    for(i=0;i<sizeof(vote_branches)/sizeof(vote_branches[0]);i++)
-        if((rc=branch(p,vote_branches[i],1)))return fail(r,rc);
-    if((rc=branch(p,AHB_BRANCH,0))||(rc=branch(p,BIMC_GPU_BRANCH,0))||
-       (rc=branch(p,BIMC_GFX_BRANCH,0)))return fail(r,rc);
-    r->Stage=7;v=rd(p,GDSC);
+    /* MSM8917 enables the root before GDSC, but the GPU and SMMU
+       branches depend on the powered domain (KGSL rail -> clocks). */
+    v=rd(p,GDSC);
     /* Refuse a hardware-controlled domain instead of overriding its owner. */
     if(v==0xffffffffU)return fail(r,J250_POWER_READBACK);
     if(v&2U)return fail(r,J250_POWER_BUSY);
     wr(p,GDSC,(v&~0xFFF007U)|0x285000U);
     p->delay_us(p->context,1);
     if((rc=wait_bits(p,GDSC,1U<<31,1U<<31)))return fail(r,rc);
-    r->GdscValue=rd(p,GDSC);r->Flags|=J250_GPU_FLAG_POWER;r->Stage=8;
+    r->GdscValue=rd(p,GDSC);r->Flags|=J250_GPU_FLAG_POWER;r->Stage=7;
     /* Retain both peripheral and memory state, then enable the core branch. */
     if((rc=bits(p,GFX_BRANCH,0,0x6000U)))return fail(r,rc);
     p->delay_us(p->context,2);
-    if((rc=branch(p,GFX_BRANCH,0)))return fail(r,rc);
+    r->Stage=8;
+    if((rc=bits(p,SMMU_VOTE,0,SMMU_BITS)))return fail(r,rc);
+    for(i=0;i<sizeof(vote_branches)/sizeof(vote_branches[0]);i++)
+        if((rc=branch(p,r,vote_branches[i],1)))return fail(r,rc);
+    if((rc=branch(p,r,AHB_BRANCH,0))||(rc=branch(p,r,BIMC_GPU_BRANCH,0))||
+       (rc=branch(p,r,BIMC_GFX_BRANCH,0)))return fail(r,rc);
+    if((rc=branch(p,r,GFX_BRANCH,0)))return fail(r,rc);
     r->ClockVoteValue=rd(p,SMMU_VOTE);r->Flags|=J250_GPU_FLAG_CLOCKS;
     r->Stage=9;
     /* No command execution in UEFI. Drain outstanding AXI requests before
