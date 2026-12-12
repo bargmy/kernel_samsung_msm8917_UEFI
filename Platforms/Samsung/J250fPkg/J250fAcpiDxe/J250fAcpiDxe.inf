@@ -12,11 +12,14 @@
 
 [Sources]
   J250fAcpiDxe.c
+  J250fPark.S
 
 [Packages]
+  ArmPkg/ArmPkg.dec
   MdePkg/MdePkg.dec
 
 [LibraryClasses]
+  ArmSmcLib
   BaseLib
   BaseMemoryLib
   CacheMaintenanceLib

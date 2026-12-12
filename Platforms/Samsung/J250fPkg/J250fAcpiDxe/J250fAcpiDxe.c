@@ -7,6 +7,9 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <PiDxe.h>
+#include <Library/ArmSmcLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Library/TimerLib.h>
 #include <IndustryStandard/Acpi.h>
 #include <Protocol/AcpiTable.h>
 #include <Library/BaseLib.h>
@@ -28,15 +31,12 @@
 #endif
 
 #if defined(J250F_REMOTE_INPUT) && J250F_REMOTE_INPUT
-#include <Library/CacheMaintenanceLib.h>
 #include "J250fRemoteInputAml.h"
 #define J250F_INPUT_MAILBOX 0xD8007000U
 #endif
 
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
-#include <Library/CacheMaintenanceLib.h>
 #include <Library/IoLib.h>
-#include <Library/TimerLib.h>
 #include <Library/UefiLib.h>
 #include "J250fUsbHostAml.h"
 
@@ -364,7 +364,7 @@ typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER            Header;
   UINT32                                 LocalApicAddress;
   UINT32                                 Flags;
-  EFI_ACPI_5_0_GIC_STRUCTURE             Gicc[1];
+  EFI_ACPI_5_0_GIC_STRUCTURE             Gicc[3];
   EFI_ACPI_5_0_GIC_DISTRIBUTOR_STRUCTURE Gicd;
 } J250F_MADT;
 
@@ -391,9 +391,9 @@ STATIC_ASSERT(sizeof(J250F_GTDT) == 80, "ACPI 5.0 GTDT must be 80 bytes");
   0x08, '_', 'H', 'I', 'D', 0x0D, 'A', 'C', 'P', 'I', '0', '0', '0', '7', 0x00, \
   0x08, '_', 'U', 'I', 'D', 0x0A, Uid
 
-STATIC CONST UINT8 mMinimalDsdt[] = {
+STATIC UINT8 mMinimalDsdt[] = {
   'D','S','D','T',
-  0x48, 0x00, 0x00, 0x00, /* Length = 72 */
+  0x83, 0x00, 0x00, 0x00, /* Trim to CPUs actually parked. */
   0x02,                   /* Revision = 2 */
   0x00,                   /* Checksum */
   'S','A','M','S','N','G',
@@ -401,10 +401,51 @@ STATIC CONST UINT8 mMinimalDsdt[] = {
   0x01, 0x00, 0x00, 0x00,
   'J','2','5','0',
   0x01, 0x00, 0x00, 0x00,
-  0x10, 0x23, '\\', '_', 'S', 'B', '_', /* Scope(\_SB), package length 35 */
-  J250F_CPU_DEVICE('0', 0)
+  0x10, 0x4E, 0x05, '\\', '_', 'S', 'B', '_', /* Scope length 94 */
+  J250F_CPU_DEVICE('0', 0),
+  J250F_CPU_DEVICE('2', 2),
+  J250F_CPU_DEVICE('3', 3)
 };
-STATIC_ASSERT(sizeof(mMinimalDsdt) == 72, "DSDT header length must match AML size");
+STATIC_ASSERT(sizeof(mMinimalDsdt) == 131, "DSDT CPU template size");
+
+#define PARK_BASE 0xD8100000U
+#define PARK_CODE 0x800U
+#define PARK_READY 0xF00U
+extern CONST UINT8 J250fParkStart[], J250fParkEnd[];
+
+/* CPU1 stays online for the display, USB, power and input services. */
+STATIC UINT32 ParkSecondaries(VOID)
+{
+  UINTN CodeBytes = (UINTN)J250fParkEnd - (UINTN)J250fParkStart;
+  UINT32 Id;
+  if (!CodeBytes || CodeBytes > PARK_READY - PARK_CODE) return 1;
+  for (Id = 2; Id <= 3; ++Id) {
+    ARM_SMC_ARGS Args;
+    UINTN Page = PARK_BASE + Id * SIZE_4KB;
+    volatile UINT32 *Ready = (volatile UINT32 *)(Page + PARK_READY);
+    UINTN Attempt;
+    ZeroMem((VOID *)Page, SIZE_4KB);
+    *(volatile UINT32 *)Page = MAX_UINT32;
+    CopyMem((VOID *)(Page + PARK_CODE), J250fParkStart, CodeBytes);
+    WriteBackInvalidateDataCacheRange((VOID *)Page, SIZE_4KB);
+    ZeroMem(&Args, sizeof(Args));
+    Args.Arg0 = 0x84000003U; /* PSCI CPU_ON, SMC32 */
+    Args.Arg1 = 0x100U + Id;
+    Args.Arg2 = Page + PARK_CODE;
+    Args.Arg3 = Page;
+    ArmCallSmc(&Args);
+    if (Args.Arg0 == 0) {
+      for (Attempt = 0; Attempt < 1000; ++Attempt) {
+        InvalidateDataCacheRange((VOID *)Ready, sizeof(*Ready));
+        if (*Ready == 0x100U + Id) break;
+        MicroSecondDelay(50);
+      }
+    }
+    DEBUG((DEBUG_WARN, "[ACPI] CPU%u CPU_ON=%d parked=%x\n", Id, (INT32)Args.Arg0, *Ready));
+    if (Args.Arg0 != 0 || *Ready != 0x100U + Id) break;
+  }
+  return Id - 1;
+}
 
 STATIC J250F_FADT mFadt;
 STATIC J250F_MADT mMadt;
@@ -430,14 +471,23 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   EFI_ACPI_TABLE_PROTOCOL *Acpi = NULL;
   EFI_STATUS Status;
   UINTN Key = 0;
-  UINT32 I;
+  UINT32 I, CpuCount, DsdtSize, MadtSize;
+  EFI_ACPI_5_0_GIC_DISTRIBUTOR_STRUCTURE *Distributor;
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
   Status = gBS->LocateProtocol(&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&Acpi);
   if (EFI_ERROR(Status) || Acpi == NULL) return Status;
 
-  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mMinimalDsdt, sizeof(mMinimalDsdt), &Key);
+  CpuCount = ParkSecondaries();
+  /* Each CPU device is 29 bytes. Encode the scope length in two bytes
+     even for fallback boots with only the primary CPU. */
+  DsdtSize = 44 + 29 * CpuCount;
+  mMinimalDsdt[4] = (UINT8)DsdtSize;
+  mMinimalDsdt[37] = (UINT8)(0x40 | ((DsdtSize - 37) & 15));
+  mMinimalDsdt[38] = (UINT8)((DsdtSize - 37) >> 4);
+  Status = Acpi->InstallAcpiTable(Acpi, mMinimalDsdt, DsdtSize, &Key);
+  if (EFI_ERROR(Status)) return Status;
   DEBUG((DEBUG_WARN, "[ACPI] DSDT install: %r\n", Status));
 
   InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
@@ -448,22 +498,30 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] FADT install: %r\n", Status));
 
-  InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), sizeof(mMadt),
+  MadtSize = sizeof(mMadt) - (3 - CpuCount) * sizeof(mMadt.Gicc[0]);
+  InitHeader(&mMadt.Header, SIGNATURE_32('A','P','I','C'), MadtSize,
              EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
-  /* Expose only the boot core while isolating Windows secondary CPU startup. */
-  for (I = 0; I < ARRAY_SIZE(mMadt.Gicc); I++) {
-    mMadt.Gicc[I].Type = 0x0B;
-    mMadt.Gicc[I].Length = sizeof(mMadt.Gicc[I]);
-    mMadt.Gicc[I].GicId = I;
-    mMadt.Gicc[I].AcpiProcessorUid = I;
-    mMadt.Gicc[I].Flags = 1;
-    mMadt.Gicc[I].PhysicalBaseAddress = 0x0B002000ULL;
+  for (I = 0; I < CpuCount; I++) {
+    UINT32 Id = I == 0 ? 0 : I + 1;
+    EFI_ACPI_5_0_GIC_STRUCTURE *Cpu = &mMadt.Gicc[I];
+    Cpu->Type = 0x0B;
+    Cpu->Length = sizeof(*Cpu);
+    Cpu->GicId = Id;
+    Cpu->AcpiProcessorUid = Id;
+    Cpu->Flags = EFI_ACPI_5_0_GIC_ENABLED;
+    Cpu->PhysicalBaseAddress = 0x0B002000ULL;
+    if (Id != 0) {
+      Cpu->ParkingProtocolVersion = 1;
+      Cpu->ParkedAddress = PARK_BASE + Id * SIZE_4KB;
+    }
   }
-  mMadt.Gicd.Type = 0x0C;
-  mMadt.Gicd.Length = sizeof(mMadt.Gicd);
-  mMadt.Gicd.PhysicalBaseAddress = 0x0B000000ULL;
-  Status = Acpi->InstallAcpiTable(Acpi, &mMadt, sizeof(mMadt), &Key);
-  DEBUG((DEBUG_WARN, "[ACPI] MADT install: %r\n", Status));
+  Distributor = (VOID *)((UINT8 *)&mMadt + MadtSize - sizeof(mMadt.Gicd));
+  Distributor->Type = 0x0C;
+  Distributor->Length = sizeof(*Distributor);
+  Distributor->PhysicalBaseAddress = 0x0B000000ULL;
+  Status = Acpi->InstallAcpiTable(Acpi, &mMadt, MadtSize, &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] MADT CPUs=%u install: %r\n", CpuCount, Status));
+  if (EFI_ERROR(Status)) return Status;
 
   InitHeader(&mGtdt.Header, SIGNATURE_32('G','T','D','T'), sizeof(mGtdt), 1);
   /* Windows RT 8.1 expects ACPI 5.0 GTDT Revision 1 (80 bytes). */

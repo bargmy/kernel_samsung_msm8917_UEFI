@@ -16,6 +16,9 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     {"WCNSS Reserved",    0x8da00000, 0x00700000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 #endif
 
+    /* System RAM between the Venus and modem reservations. */
+    {"RAM below modem",   0x90000000, 0x03000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+
     /* High DRAM: UEFI Execution Regions (Quarantined away from Qualcomm TrustZone 0x84300000-0x86000000) */
     {"UEFI FD",           0x99000000, 0x00300000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
     {"CPU Vectors",       0x99300000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
@@ -36,10 +39,14 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     {"RAM Partition 2",   0xa8300000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
     {"Windows GOP Buffer", J250F_SHADOW_BASE, J250F_SHADOW_SIZE, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
     {"RAM Partition 2",   0xa8700000, 0x07900000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
-    /* Keep a 384 MiB contiguous bank for the two WinPE WIM allocations.
-       Reserve the upper 384 MiB while testing the Windows kernel handoff. */
+    /* TWRP reports the entire [0xc0000000, 0xf0000000) bank as RAM.
+       Preserve CPU1MON, audio, storage traces and the parking pages in
+       the first two MiB at D8000000, and the WCNSS handoff at D9000000. */
     {"RAM Partition 3",   0xc0000000, 0x18000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
-    {"Upper RAM Reserved",0xd8000000, 0x18000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+    {"Upper RAM Reserved",0xd8000000, 0x00200000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+    {"RAM between IPC",   0xd8200000, 0x00e00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+    {"WCNSS handoff",     0xd9000000, 0x00100000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+    {"Upper system RAM",  0xd9100000, 0x16f00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
 
     // Samsung DTS SMEM: reserved shared APPS/RPM memory, uncached device map.
     {"RPM SMEM", 0x86300000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
