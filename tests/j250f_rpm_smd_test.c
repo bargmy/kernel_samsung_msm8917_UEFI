@@ -8,7 +8,7 @@
 static UINT8 memory[0x100000], auxiliary[AUX_SIZE];
 static UINTN hdr, fifo;
 static int packet_mode, no_ack, nack, wrong_id, doorbells, no_close_ack, no_open_ack;
-static UINT32 requests, observed_type, observed_id, observed_count, observed_values[8];
+static UINT32 expected_set, requests, observed_type, observed_id, observed_count, observed_values[8];
 static UINT8 *ptr(UINTN a,UINTN n){
  if(a>=SMEM && a-SMEM<=SMEM_SIZE && n<=SMEM_SIZE-(a-SMEM))return memory+a-SMEM;
  if(a>=AUX && a-AUX<=AUX_SIZE && n<=AUX_SIZE-(a-AUX))return auxiliary+a-AUX;
@@ -35,7 +35,7 @@ static void remote(void){
  UINT32 prefix=packet_mode?20:0;
  UINT32 bytes=packet_mode?txword(tail,0):txword(tail,4)+8;
  assert(txword(tail,prefix)==0x716572 && bytes>=40);
- assert(txword(tail,prefix+12)==0); // active set
+ assert(txword(tail,prefix+12)==expected_set); // explicitly selected active/sleep set
  observed_type=txword(tail,prefix+16);observed_id=txword(tail,prefix+20);
  observed_count=txword(tail,prefix+24)/12;
  assert(bytes==28+observed_count*12);
@@ -48,6 +48,7 @@ static void remote(void){
  if(packet_mode){ack[0]=ackbytes;start=5;}
  ack[start]=0x716572;ack[start+1]=ackbytes-8;
  ack[start+2]=0x2367736d;ack[start+3]=4;ack[start+4]=wrong_id?id+1:id;
+ if(nack){ack[start+5]=nack==2?0:0x00727265;ack[start+6]=nack==3?256:4;ack[start+7]=0x00646162;}
  UINT32 rh=raw(hdr+HALF+HEAD);
  for(unsigned i=0;i<(ackbytes+prefix)/4;i++){put(fifo+512+rh,ack[i]);rh=(rh+4)%512;}
  put(hdr+HALF+HEAD,rh);
@@ -65,7 +66,7 @@ static void channel(UINTN table){
 }
 static void setup(int packet){
  memset(memory,0,sizeof(memory));memset(auxiliary,0,sizeof(auxiliary));
- packet_mode=packet;no_ack=nack=wrong_id=doorbells=no_close_ack=no_open_ack=0;requests=0;
+ packet_mode=packet;no_ack=nack=wrong_id=doorbells=no_close_ack=no_open_ack=0;requests=0;expected_set=0;
  put(SMEM+0xc0,1);heapitem(13,0x4000,32);heapitem(17,0x5000,88);heapitem(341,0x6000,1024);
  channel(SMEM+0x4000);hdr=SMEM+0x5000;fifo=SMEM+0x6000;
 }
@@ -88,6 +89,11 @@ int main(void){
   setup(packet);assert(J250fRpmOpen()==EFI_SUCCESS);
   assert(J250fRpmVote(0x616f646c,8,keys,values,3)==EFI_SUCCESS);
   assert(requests==1 && observed_type==0x616f646c && observed_id==8 && observed_count==3);
+  expected_set=1;
+  assert(J250fRpmVoteSet(1,0x326b6c63,2,keys,values,1)==EFI_SUCCESS);
+  assert(requests==2 && observed_type==0x326b6c63 && observed_id==2);
+  assert(J250fRpmVoteSet(2,1,1,keys,values,1)==EFI_INVALID_PARAMETER && requests==2);
+  expected_set=0;
   // Exercise circular FIFOs across wrap boundaries.
   for(int i=0;i<30;i++)assert(J250fRpmVote(0x616f646c,5,keys,values,3)==EFI_SUCCESS);
  }
@@ -105,6 +111,13 @@ int main(void){
  assert(J250fRpmVote(1,1,keys,values,1)==EFI_NOT_READY && requests==1);
  setup(1);assert(J250fRpmOpen()==EFI_SUCCESS);nack=1;
  assert(J250fRpmVote(1,1,keys,values,1)==EFI_DEVICE_ERROR);
+ assert(!mFaulted);nack=0;
+ assert(J250fRpmVote(1,1,keys,values,1)==EFI_SUCCESS && requests==2);
+ for(int bad=2;bad<=3;bad++){
+  setup(1);assert(J250fRpmOpen()==EFI_SUCCESS);nack=bad;
+  assert(J250fRpmVote(1,1,keys,values,1)==EFI_COMPROMISED_DATA && mFaulted);
+  nack=0;assert(J250fRpmVote(1,1,keys,values,1)==EFI_NOT_READY && requests==1);
+ }
  setup(1);assert(J250fRpmOpen()==EFI_SUCCESS);wrong_id=1;
  assert(J250fRpmVote(1,1,keys,values,1)==EFI_COMPROMISED_DATA);
  setup(1);put(TOC,0x434f5424);put(TOC+4,1);put(TOC+8,1000);

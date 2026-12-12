@@ -17,6 +17,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/FrameBufferBltLib.h>
 
 #include "FrameBufferMemDrawLib.h"
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+#include <Protocol/J250fDisplayHandoff.h>
+#endif
 
 FRAME_BUFFER_CONFIGURE  *mFrameBufferConfig    = NULL;
 UINTN                   mFrameBufferConfigSize = 0;
@@ -106,6 +109,10 @@ MemDrawOnFrameBuffer (
 {
   EFI_STATUS  Status;
 
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+  if (!J250DisplayFirmwareDrawingAllowed()) return EFI_NOT_READY;
+#endif
+
   // Check if the frame buffer config is out of date in terms of mode
   Status = SetupFrameBufferConfig ();
   if (mFrameBufferConfig == NULL) {
@@ -158,6 +165,10 @@ MemFillOnFrameBuffer (
   )
 {
   EFI_STATUS  Status;
+
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+  if (!J250DisplayFirmwareDrawingAllowed()) return EFI_NOT_READY;
+#endif
 
   // Check if the frame buffer config is out of date in terms of mode
   Status = SetupFrameBufferConfig ();

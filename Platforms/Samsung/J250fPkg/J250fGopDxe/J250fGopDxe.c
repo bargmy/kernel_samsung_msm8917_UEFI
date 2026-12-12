@@ -22,6 +22,8 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/J250fDisplaySync.h>
+#include <Protocol/J250fDisplayHandoff.h>
+#include <Protocol/J250fGpuHandoff.h>
 #include <Configuration/J250fDisplay.h>
 #include <Resources/font5x12.h>
 
@@ -86,6 +88,7 @@ STATIC_ASSERT(J250F_SHADOW_WIDTH * J250F_SHADOW_HEIGHT * 4U + sizeof(J250F_FRAME
               J250F_SHADOW_SIZE, "Windows frame must fit the reserved range");
 
 EFI_STATUS EFIAPI J250fStartWindowsScanout(VOID);
+EFI_STATUS EFIAPI J250fDescribeWindowsScanout(OUT J250_DISPLAY_HANDOFF *Handoff);
 
 STATIC EFI_STATUS EFIAPI J250fQueryMode(
   IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
@@ -275,6 +278,9 @@ J250fBlt(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
   EFI_STATUS Status;
   EFI_TPL OldTpl;
 
+  if (!J250DisplayFirmwareDrawingAllowed())
+    return EFI_NOT_READY;
+
   if (This != &mGop || mPixels == NULL || Width == 0 || Height == 0 ||
       Op >= EfiGraphicsOutputBltOperationMax)
     return EFI_INVALID_PARAMETER;
@@ -397,7 +403,7 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   BOOLEAN LogVisible;
   (VOID)Event;
   (VOID)Context;
-  if (!mShadowActive) return;
+  if (!mShadowActive || !J250DisplayFirmwareDrawingAllowed()) return;
   LogVisible = mPanelLog != NULL && mPanelLog->SuppressPanel &&
                mHeight >= 12 * J250F_PANEL_LOG_LINES;
   if (LogVisible || mPanelWasVisible) {
@@ -440,6 +446,14 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
 
 STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
   volatile J250F_FRAME_MARKER *Marker = (VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS;
+  volatile J250_DISPLAY_HANDOFF *Handoff =
+    (VOID *)(UINTN)J250_DISPLAY_HANDOFF_ADDRESS;
+  J250_DISPLAY_HANDOFF Snapshot;
+  volatile J250_GPU_HANDOFF *Gpu=(VOID *)(UINTN)J250_GPU_HANDOFF_ADDRESS;
+
+  /* ExitBootServices may be signalled again following a retry. Never touch
+     scanout or republish sequence fields after ownership became visible. */
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
 
   ShadowSyncCallback(Event, Context);
   mShadowActive = FALSE;
@@ -451,15 +465,49 @@ STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
       ? J250F_FRAME_MARKER_MAGIC : J250F_FRAME_DIRECT_MAGIC;
     WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS, sizeof(*Marker));
   }
+  ZeroMem(&Snapshot, sizeof(Snapshot));
+  Snapshot.Version = J250_DISPLAY_VERSION;
+  Snapshot.Size = sizeof(Snapshot);
+  Snapshot.GopAddress = (UINT32)mMode.FrameBufferBase;
+  Snapshot.GopPitch = (UINT32)mInfo.PixelsPerScanLine * 4U;
+  Snapshot.Owner = J250_DISPLAY_OWNER_FIRMWARE;
+  Snapshot.Flags = J250_DISPLAY_FLAG_EBS_DONE;
+  /* Describe only the actual inherited video-mode source, after the optional
+     direct32 transition. No guessed framebuffer or mode is advertised. */
+  if (mWindowsDisplayStarted && (UINTN)mShadowBgrx == J250F_SHADOW_BASE &&
+      !EFI_ERROR(J250fDescribeWindowsScanout(&Snapshot))) {
+    Snapshot.Flags |= J250_DISPLAY_FLAG_LIVE_VALID | J250_DISPLAY_FLAG_VIDEO_MODE;
+  }
+  CopyMem((VOID *)Handoff, &Snapshot, sizeof(Snapshot));
+  MemoryFence();
+  Handoff->Signature = J250_DISPLAY_SIGNATURE;
+  MemoryFence();
+  /* Freeze the GPU preparation record only after the actual scanout has
+     been selected. A power/SCM failure never advertises GPU readiness. */
+  if (Gpu->Signature==J250_GPU_HANDOFF_SIGNATURE &&
+      Gpu->Version==J250_GPU_HANDOFF_VERSION &&
+      Gpu->Size==J250_GPU_HANDOFF_SIZE && Gpu->LastStatus==0 &&
+      Gpu->Flags==(J250_GPU_READY_MASK&~J250_GPU_FLAG_EBS) &&
+      (Snapshot.Flags&J250_DISPLAY_FLAG_LIVE_VALID)!=0) {
+    Gpu->FramebufferAddress=Snapshot.FramebufferAddress;
+    Gpu->FramebufferBytes=Snapshot.FramebufferBytes;
+    Gpu->FramebufferPitch=Snapshot.Pitch;
+    Gpu->PixelFormat=Snapshot.PixelFormat;
+    MemoryFence();
+    Gpu->Flags|=J250_GPU_FLAG_EBS;
+    MemoryFence();
+  }
 }
 
 STATIC VOID EFIAPI RefreshShadow(VOID) {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   EFI_TPL Previous = gBS->RaiseTPL(TPL_NOTIFY);
   ShadowSyncCallback(NULL, NULL);
   gBS->RestoreTPL(Previous);
 }
 
 STATIC VOID EFIAPI BeginWindowsDisplay(VOID) {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   EFI_TPL Previous = gBS->RaiseTPL(TPL_NOTIFY);
   if (UseWindowsFramebuffer()) {
     mWindowsDisplayStarted = TRUE;

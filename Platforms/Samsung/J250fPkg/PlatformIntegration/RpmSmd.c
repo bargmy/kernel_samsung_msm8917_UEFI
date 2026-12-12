@@ -240,10 +240,11 @@ STATIC EFI_STATUS Send (CONST UINT32 *Data, UINT32 Bytes)
 }
 STATIC UINT32 Peek (UINT32 Tail, UINT32 Offset)
 { return R (mRx + ((Tail + Offset) % mFifoSize)); }
-STATIC EFI_STATUS ReceiveAck (UINT32 Id)
+STATIC EFI_STATUS ReceiveAck (UINT32 Id, BOOLEAN *RequestError)
 {
   UINT32 I, Head, Tail, Available, Bytes, Prefix, Next, ReqLen, GotId;
   EFI_STATUS S;
+  *RequestError = FALSE;
   for (I = 0; I < 10000; ++I) {
     if (!ChannelState ()) return EFI_NOT_READY;
     S = Indices (mRecv, &Head, &Tail); if (EFI_ERROR (S)) return S;
@@ -259,9 +260,21 @@ STATIC EFI_STATUS ReceiveAck (UINT32 Id)
             Peek (Tail, Prefix + 12) != 4) return EFI_COMPROMISED_DATA;
         ReqLen = Peek (Tail, Prefix + 4); GotId = Peek (Tail, Prefix + 16);
         if (ReqLen != Bytes - 8 || GotId != Id) return EFI_COMPROMISED_DATA;
+        /* A complete, matching-ID error reply is a failed request, not a
+           poisoned channel. Unknown extra data is still a framing fault. */
+        if (ReqLen != 12) {
+          UINT32 ErrorBytes;
+          if (Bytes < 32 || Peek(Tail,Prefix+20) != 0x00727265U)
+            return EFI_COMPROMISED_DATA; /* "err" KVP */
+          ErrorBytes=Peek(Tail,Prefix+24);
+          if (ErrorBytes==0 || ErrorBytes>Bytes-28 ||
+              ((ErrorBytes+3U)&~3U)!=Bytes-28)
+            return EFI_COMPROMISED_DATA;
+        }
         Next = (Tail + Bytes + Prefix) % mFifoSize;
         MemoryFence (); W (mRecv + TAIL, Next); MemoryFence ();
         W (mRecv + 24, 1); W (mRecv + 20, 0); Notify ();
+        *RequestError = (BOOLEAN)(ReqLen != 12);
         return ReqLen == 12 ? EFI_SUCCESS : EFI_DEVICE_ERROR;
       }
     }
@@ -269,12 +282,14 @@ STATIC EFI_STATUS ReceiveAck (UINT32 Id)
   }
   return EFI_TIMEOUT;
 }
-EFI_STATUS J250fRpmVote (UINT32 Type, UINT32 Id, CONST UINT32 *Keys,
+EFI_STATUS J250fRpmVoteSet (UINT32 Set, UINT32 Type, UINT32 Id, CONST UINT32 *Keys,
                          CONST UINT32 *Values, UINTN Count)
 {
   UINT32 Msg[7 + 3 * 8], ReqId;
   UINTN I;
   EFI_STATUS S;
+  BOOLEAN RequestError=FALSE;
+  if (Set > 1U) return EFI_INVALID_PARAMETER;
   if (!mOpen || mFaulted) { mStage = "RPM session unavailable"; return EFI_NOT_READY; }
   if (!ChannelState ()) { mStage = "RPM peer not open"; return EFI_NOT_READY; }
   if (!Keys || !Values || Count == 0 || Count > 8) return EFI_INVALID_PARAMETER;
@@ -283,15 +298,21 @@ EFI_STATUS J250fRpmVote (UINT32 Type, UINT32 Id, CONST UINT32 *Keys,
   ReqId = mId++;
   if (ReqId < 2) { mFaulted = TRUE; mBusy = FALSE; return EFI_OUT_OF_RESOURCES; }
   Msg[0] = 0x00716572U; Msg[1] = 20 + (UINT32)Count * 12;
-  Msg[2] = ReqId; Msg[3] = 0; // ACTIVE_SET
+  Msg[2] = ReqId; Msg[3] = Set; // ACTIVE_SET0 / SLEEP_SET1
   Msg[4] = Type; Msg[5] = Id; Msg[6] = (UINT32)Count * 12;
   for (I = 0; I < Count; ++I) { Msg[7 + 3*I] = Keys[I]; Msg[8 + 3*I] = 4; Msg[9 + 3*I] = Values[I]; }
   mStage = "RPM request send";
   S = Send (Msg, 28 + (UINT32)Count * 12);
-  if (!EFI_ERROR (S)) { mStage = "RPM acknowledgment"; S = ReceiveAck (ReqId); }
-  if (EFI_ERROR (S)) mFaulted = TRUE;
+  if (!EFI_ERROR (S)) { mStage = "RPM acknowledgment"; S = ReceiveAck (ReqId,&RequestError); }
+  if (EFI_ERROR (S) && !RequestError) mFaulted = TRUE;
   mBusy = FALSE;
   return S;
+}
+
+EFI_STATUS J250fRpmVote (UINT32 Type, UINT32 Id, CONST UINT32 *Keys,
+                         CONST UINT32 *Values, UINTN Count)
+{
+  return J250fRpmVoteSet(0U,Type,Id,Keys,Values,Count);
 }
 
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL

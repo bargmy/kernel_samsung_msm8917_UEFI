@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // PM8917 L8/L5 always-on votes from the J250F revision-04 device tree.
-#include <Uefi.h>
+#include <PiDxe.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/SerialPortLib.h>
@@ -9,6 +9,7 @@
 #include "J250fPowerProtocol.h"
 #include "RpmSmd.h"
 #include "SmemMap.h"
+extern VOID J250fGpuPrepare(VOID);
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
 #include <Library/DebugLib.h>
 STATIC UINT32 mEmmcL5Load = 0;
@@ -83,6 +84,7 @@ EFI_STATUS EFIAPI J250fPowerEntry (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System)
   if (!EFI_ERROR (S)) S = SetRails (&mPower, TRUE, 2900000, 1800000);
   if (!EFI_ERROR (S)) S = gBS->InstallMultipleProtocolInterfaces (&Image,
     &gJ250fEmmcPowerProtocolGuid, &mPower, NULL);
+  if (!EFI_ERROR (S)) J250fGpuPrepare();
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
   if (!EFI_ERROR(S)) {
     EFI_STATUS WlanStatus = J250fWcnssTrialRegister();

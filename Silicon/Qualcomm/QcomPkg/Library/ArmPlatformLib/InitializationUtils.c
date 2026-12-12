@@ -9,6 +9,9 @@
 
 #include <Library/MemoryMapHelperLib.h>
 #include <Library/PlatformPrePiLib.h>
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+#include <Protocol/J250fDisplayHandoff.h>
+#endif
 
 #include "InitializationUtils.h"
 
@@ -78,6 +81,16 @@ VOID InitializeSharedUartBuffers(VOID)
 
 VOID UartInit(VOID)
 {
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+  /* Reset any ownership record left by a warm reset before the first console
+     write. This is a new boot; CPU1 has not been started by this firmware. */
+  ZeroMem((VOID *)(UINTN)J250_DISPLAY_HANDOFF_ADDRESS, J250_DISPLAY_HANDOFF_BYTES);
+  /* The inherited bootloader mapping may still be cached at this point.
+     Complete and invalidate these stores before our uncached map replaces it. */
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250_DISPLAY_HANDOFF_ADDRESS,
+                                   J250_DISPLAY_HANDOFF_BYTES);
+  MemoryFence();
+#endif
   SerialPortInitialize();
   InitializeSharedUartBuffers();
 

@@ -5,6 +5,7 @@
 **/
 #include "J250fCpu1Mon.h"
 #include "J250fCpu1MonPayload.h"
+#include <Protocol/J250fDisplayHandoff.h>
 #include "J250fSdccTrace.h"
 
 #include <J250fRamLog.h>
@@ -23,6 +24,10 @@ STATIC_ASSERT(J250F_SDCC_TRACE_BASE + J250F_SDCC_TRACE_SIZE <= J250F_CPU1_LOG_BA
               "SDCC trace overlaps CPU1 event log");
 STATIC_ASSERT(J250F_CPU1_CODE_BASE + J250F_CPU1_CODE_SIZE <= J250F_SDCC_COMMAND_BASE,
               "SDCC command trace overlaps CPU1 payload");
+STATIC_ASSERT(J250F_CPU1_CODE_BASE + J250F_CPU1_CODE_SIZE <= J250_DISPLAY_HANDOFF_ADDRESS,
+              "Display ownership page overlaps CPU1 payload");
+STATIC_ASSERT(J250_DISPLAY_HANDOFF_ADDRESS + J250_DISPLAY_HANDOFF_BYTES <= J250F_SDCC_COMMAND_BASE,
+              "Display ownership page overlaps SDCC command trace");
 
 #define PSCI_VERSION_SMC32       0x84000000U
 #define PSCI_CPU_ON_SMC32        0x84000003U
@@ -294,6 +299,11 @@ J250fCpu1MonPatchBugCheck (
   IN UINT32  KernelBase
   )
 {
+#if !defined(J250F_LEGACY_BUGCHECK_TRAP) || !J250F_LEGACY_BUGCHECK_TRAP
+  /* Normal Windows bugchecks must reach the miniport SystemDisplay DDIs.
+     Preserve the old capture stub below for explicitly selected debug builds. */
+  (VOID)KernelBase;
+#else
   /* Thumb-2 stub at KeBugCheckEx (RVA 0x181B98): saves BugCheck + fault regs to KiBugCheckData (RVA 0x1DF780) and halts. */
   STATIC CONST UINT8  mBugCheckStub[] = {
     0x73, 0xB6, 0x00, 0x9C, 0x4D, 0xF6, 0xD8, 0x3C, 0xC0, 0xF2, 0x05, 0x0C,
@@ -334,4 +344,5 @@ J250fCpu1MonPatchBugCheck (
           (UINT32)(UINTN)Target
           );
   LogLine (Text, Len);
+#endif
 }

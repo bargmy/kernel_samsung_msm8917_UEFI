@@ -32,6 +32,9 @@
   DEFINE J250F_REMOTE_INPUT      = 0
   DEFINE J250F_USB_HOST          = 1
   DEFINE J250F_BUILD_EPOCH       = 1546300800
+  # The old KeBugCheckEx capture-and-halt patch bypasses Windows crash display.
+  # Keep it opt-in while the native display miniport owns the framebuffer.
+  DEFINE J250F_LEGACY_BUGCHECK_TRAP = 0
   # DEBUG-only Qualcomm SDCC experiment. Set to 0 for generic PNP0D40.
   DEFINE J250F_EMMC_QCOM         = 1
   # Mu's compositor consumes/hides the real GOP and assumes a linear 32-bit
@@ -44,7 +47,7 @@
 !if $(TARGET) == DEBUG && $(USE_UART) == 0
   GCC:DEBUG_*_*_CC_FLAGS = -DJ250F_PERSISTENT_TEXT_LOG=1
 !endif
-  *_*_*_CC_FLAGS = -DDISPLAY_USES_RGBA=$(DISPLAY_USES_RGBA)
+  *_*_*_CC_FLAGS = -DDISPLAY_USES_RGBA=$(DISPLAY_USES_RGBA) -DJ250F_LEGACY_BUGCHECK_TRAP=$(J250F_LEGACY_BUGCHECK_TRAP)
   # ADB RAM applications are explicitly permitted in this development build.
   # RELEASE and image loads with a device path retain normal verification.
   DEBUG_*_*_CC_FLAGS = -DJ250F_ADB_RAM_EXECUTION=1 -DJ250F_EMMC_QCOM=$(J250F_EMMC_QCOM) -DJ250F_WCNSS_TRIAL=1
@@ -113,6 +116,11 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|50
 
 !include MSM8917Pkg/MSM8917Pkg.dsc.inc
+
+# Runtime code cannot retain physical framebuffer pointers after Windows
+# changes the virtual map. It also must not draw over an OS-owned display.
+[LibraryClasses.common.DXE_RUNTIME_DRIVER]
+  SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
 
 # Keep SEC on the explicitly attached queue; only DXE can discover HOBs.
 # Runtime drivers deliberately excluded: this buffer dies at ExitBootServices.

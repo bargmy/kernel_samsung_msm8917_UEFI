@@ -25,6 +25,7 @@
 #include "J250fButtonsAml.h"
 #include "J250fBatteryAml.h"
 #include "J250fAudioAml.h"
+#include "J250fDisplayAml.h"
 
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
 #include "J250fWifiAml.h"
@@ -552,6 +553,9 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mAudioSsdt, sizeof(mAudioSsdt), &Key);
   DEBUG((DEBUG_WARN, "[ACPI] Audio DSP SSDT install: %r\n", Status));
+
+  Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mDisplaySsdt, sizeof(mDisplaySsdt), &Key);
+  DEBUG((DEBUG_WARN, "[ACPI] Display ownership SSDT install: %r\n", Status));
 
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
   Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mWifiSsdt, sizeof(mWifiSsdt), &Key);

@@ -28,7 +28,9 @@ ArmPlatformGetVirtualMemoryMap (
 {
   PARM_MEMORY_REGION_DESCRIPTOR_EX MemoryDescriptorEx =
       GetPlatformMemoryMap();
-  ARM_MEMORY_REGION_DESCRIPTOR
+  /* The caller configures the MMU after this function returns. Returning a
+     stack array left the cache attributes dependent on reclaimed storage. */
+  STATIC ARM_MEMORY_REGION_DESCRIPTOR
         MemoryTable[MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT];
   UINTN Index = 0;
 

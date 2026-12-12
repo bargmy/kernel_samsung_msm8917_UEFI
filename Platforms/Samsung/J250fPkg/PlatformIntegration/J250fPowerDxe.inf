@@ -8,6 +8,10 @@
   ENTRY_POINT = J250fPowerEntry
 [Sources]
   J250fPowerDxe.c
+  J250fGpuPrepare.c
+  J250fGpuSmc32.S
+  j250_gpu_power.c
+  j250_gpu_scm.c
   RpmSmd.c
   SmemMap.c
   J250fWcnssTrial.c

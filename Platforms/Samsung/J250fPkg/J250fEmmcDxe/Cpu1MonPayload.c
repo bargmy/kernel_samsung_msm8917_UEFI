@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <Protocol/J250fButtonState.h>
 #include <Protocol/J250fFrameBuffer.h>
+#include <Protocol/J250fDisplayOwnership.h>
 #include "J250fSdccTrace.h"
 #define J250F_CPU1_PAYLOAD
 #include "J250fDvfs.h"
@@ -182,6 +183,14 @@ static inline void mmio_write(uint32_t addr, uint32_t val) {
 
 static inline void dsb_sy(void) {
   __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static int display_debug_range_allowed(uint32_t address, uint32_t length, int write) {
+  const volatile J250_DISPLAY_HANDOFF *h =
+    (const volatile void *)(uintptr_t)J250_DISPLAY_HANDOFF_ADDRESS;
+  /* A diagnostic USB request must not race a Windows display owner or
+     overwrite the protocol itself. Recheck at the OUT completion too. */
+  return J250DisplayDebugRangeAllowed(h, address, length, write);
 }
 
 static void trace_sdcc(uint32_t now, uint32_t counter_hz, uint32_t force) {
@@ -445,6 +454,11 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
   }
   if ((s->Type & 0x80U) == 0U && s->Length > 0U && s->Length <= 512U &&
       (s->Request == REQ_SET_ADDR || s->Request == REQ_MEM_WRITE)) {
+    if (s->Request == REQ_MEM_WRITE &&
+        !display_debug_range_allowed(g_cur_addr, s->Length, 1)) {
+      usb_stall_ep0();
+      return;
+    }
     g_rx_setup = *s;
     g_rx_pending = 1;
     usb_prime(RX0, td_out, s->Length, DMA_BUF_BASE);
@@ -460,6 +474,10 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
   case REQ_MEM_READ: {
     uint32_t n = s->Length;
     if (n > 512U) n = 512U;
+    if (!display_debug_range_allowed(g_cur_addr, n, 0)) {
+      usb_stall_ep0();
+      return;
+    }
     if ((g_cur_addr & 3U) == 0U && (n & 3U) == 0U) {
       volatile uint32_t *d = (volatile uint32_t *)DMA_BUF_BASE;
       volatile const uint32_t *src = (volatile const uint32_t *)(uintptr_t)g_cur_addr;
@@ -526,6 +544,10 @@ static int usb_poll(volatile CPU1_MAILBOX *mbox) {
         const volatile uint32_t *w = (const volatile uint32_t *)DMA_BUF_BASE;
         g_cur_addr = w[0];
       } else if (g_rx_setup.Request == REQ_MEM_WRITE) {
+        if (!display_debug_range_allowed(g_cur_addr, len, 1)) {
+          usb_stall_ep0();
+          return 0;
+        }
         if ((g_cur_addr & 3U) == 0U && (len & 3U) == 0U) {
           volatile uint32_t *dst = (volatile uint32_t *)(uintptr_t)g_cur_addr;
           const volatile uint32_t *src = (const volatile uint32_t *)DMA_BUF_BASE;
@@ -732,7 +754,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mmio_write(0xD8007010U, 0U);
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
-  mbox->Version = 3;
+  mbox->Version = 4;
   mbox->State = 1;
 
   __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(v));
@@ -752,6 +774,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   for (;;) {
     uint32_t lo, hi;
     uint32_t wdt_en, wdt_sts, kbase;
+    /* Runs even when the USB monitor was not selected or has no cable. */
+    J250DisplayMonitorService((volatile void *)(uintptr_t)J250_DISPLAY_HANDOFF_ADDRESS, dsb_sy);
     mbox->Heartbeat++;
     __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
     mbox->CntpctLo = lo;
@@ -844,7 +868,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         reboot_recovery(spmi_ch, counter_hz);
       /* Spread a frame across USB polls. The GOP marker is published at
          ExitBootServices only for the Windows shadow-to-panel path. */
-      if (kbase != 0U && lo - last_row_tick >= row_ticks &&
+      if (J250DisplayMonitorMayDraw((const volatile void *)(uintptr_t)J250_DISPLAY_HANDOFF_ADDRESS) &&
+          kbase != 0U && lo - last_row_tick >= row_ticks &&
           mmio_read(J250F_FRAME_MARKER_ADDRESS) == J250F_FRAME_MARKER_MAGIC) {
         display_scanline(display_row);
         last_row_tick = lo;

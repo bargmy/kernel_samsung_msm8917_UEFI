@@ -14,6 +14,11 @@
 
 #include <Library/FrameBufferSerialPortLib.h>
 #include <Library/J250fTextLog.h>
+#if defined(J250F_PLATFORM) && J250F_PLATFORM
+#include <Protocol/J250fDisplayHandoff.h>
+#else
+#define J250DisplayFirmwareDrawingAllowed() 1
+#endif
 
 STATIC J250F_TEXT_LOG *mTextLog;
 
@@ -60,7 +65,7 @@ BOOLEAN        m_Initialized = FALSE;
 
 STATIC BOOLEAN PanelEnabled(VOID)
 {
-  return m_Initialized &&
+  return J250DisplayFirmwareDrawingAllowed() && m_Initialized &&
          (mTextLog == NULL || mTextLog->Magic != J250F_TEXT_LOG_MAGIC ||
           !mTextLog->SuppressPanel);
 }
@@ -142,6 +147,7 @@ SerialPortInitialize(VOID)
 
 void ResetFb(void)
 {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   if (mFbBase == NULL) {
     UINT64 FbAddr = FixedPcdGet64(PcdMipiFrameBufferAddress);
     if (FbAddr != 0) {
@@ -174,6 +180,7 @@ void ResetFb(void)
 // Start an explicit status page without inheriting another module's cursor.
 void FbConStartScreen(void)
 {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   SerialPortInitialize();
   ResetFb();
   p_Position->x = 0;
@@ -196,6 +203,7 @@ void FbConReset(void)
 void FbConPutCharWithFactor(char c, int type, unsigned scale_factor)
 {
   char *Pixels;
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
 
 paint:
 
@@ -275,6 +283,7 @@ void FbConDrawglyph(
     char *pixels, unsigned stride, unsigned bpp, const unsigned *glyph,
     unsigned scale_factor)
 {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   unsigned line_pitch = stride * bpp;
   unsigned char_box_width = (FONT_WIDTH + 1) * scale_factor;
   unsigned total_rows = FONT_HEIGHT * scale_factor;
@@ -322,6 +331,7 @@ void FbConDrawglyph(
 
 void FbConScrollUp(void)
 {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   if (mFbBase == NULL) {
     return;
   }
@@ -357,6 +367,7 @@ void FbConScrollUp(void)
 
 void FbConFlush(void)
 {
+  if (!J250DisplayFirmwareDrawingAllowed()) return;
   if (mFbBase == NULL) {
     return;
   }

@@ -9,7 +9,7 @@
 #define J250F_SDCC_TRACE_SIZE  (16U + J250F_SDCC_TRACE_MAX * 16U)
 #define J250F_SDCC_POWER_ARM   0xD8001700U
 #define J250F_CPU1_CODE_BASE   0xD8008000U
-#define J250F_CPU1_CODE_SIZE   0x5000U
+#define J250F_CPU1_CODE_SIZE   0x4000U
 
 /* Upper RAM Reserved, disjoint from the payload, mailbox, and USB buffers. */
 #define J250F_SDCC_COMMAND_BASE   0xD8010000U
