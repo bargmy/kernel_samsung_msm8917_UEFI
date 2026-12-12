@@ -1,7 +1,7 @@
 // J250F inherited framebuffer adapter with optional GPU presentation.
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // HNBD is a development identifier. No Qualcomm or Microsoft ID is spoofed.
-DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 3)
+DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 4)
 {
     Scope (\_SB)
     {
@@ -20,6 +20,8 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 3)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 65 }
                 Memory32Fixed (ReadWrite, 0x01F00000, 0x00010000)
                 Memory32Fixed (ReadWrite, 0xD8800000, 0x00800000)
+                // MDSS INTF1 timing and scan counters only. No pipe or CTL writes.
+                Memory32Fixed (ReadOnly, 0x01A6B800, 0x000000B4)
             })
             OperationRegion (DHRG, SystemMemory, 0xD800C000, 0x80)
             Field (DHRG, DWordAcc, NoLock, Preserve)

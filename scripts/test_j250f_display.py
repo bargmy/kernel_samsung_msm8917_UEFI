@@ -34,6 +34,7 @@ def expected_display_resources():
               (0xA8500000, 0x200000), (0x01C00000, 0x10000),
               (0x01F00000, 0x10000), (0xD8800000, 0x800000)]
     resources = [struct.pack("<BHBII", 0x86, 9, 1, base, size) for base, size in ranges]
+    resources.append(struct.pack("<BHBII", 0x86, 9, 0, 0x01A6B800, 0xB4))
     # Extended interrupt after GPU registers, consumer, level, active high, exclusive.
     resources.insert(4, struct.pack("<BHBBI", 0x89, 6, 1, 1, 65))
     return b"".join(resources) + b"\x79\x00"
@@ -59,7 +60,7 @@ def main():
         embedded=ROOT/"Platforms/Samsung/J250fPkg/J250fAcpiDxe/J250fDisplayAml.h"
         aml=bytes(int(v,16) for v in re.findall(r"0x([0-9A-Fa-f]{2})\b",embedded.read_text()))
         assert aml[:4]==b"SSDT" and struct.unpack_from("<I",aml,4)[0]==len(aml) and sum(aml)%256==0
-        assert struct.unpack_from("<I", aml, 24)[0] == 3
+        assert struct.unpack_from("<I", aml, 24)[0] == 4
         native=tmp/"J250fDisplay.aml";native.write_bytes(aml)
         fixture=tmp/"fixture"
         logs.append(run([args.iasl,"-we","-p",fixture,TEST/"status_fixture.asl"]))
