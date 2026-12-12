@@ -716,6 +716,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
   uint32_t last_battery_tick = 0;
+  uint32_t peripherals_ready = 0;
   volatile struct cpu_freq *freq = (volatile struct cpu_freq *)J250F_FREQ_REPORT;
   uint32_t freq_tick = 0, freq_armed = 0;
   zero_mem((void *)freq, sizeof(*freq));
@@ -759,10 +760,15 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     if (counter_hz == 19200000U && lo - freq_tick >= 1920000U) {
       uint32_t elapsed = lo - freq_tick;
       freq_tick = lo;
+      /* The kernel can land outside the diagnostic scanner's range.
+         Either Windows display handoff is sufficient for board I/O. */
+      uint32_t frame = mmio_read(J250F_FRAME_MARKER_ADDRESS);
+      if (frame == J250F_FRAME_DIRECT_MAGIC || frame == J250F_FRAME_MARKER_MAGIC)
+        peripherals_ready = 1;
       if (freq_armed >= 450U) /* allow 45 seconds for Windows startup */
         cpu1_scale(freq, elapsed);
       else if (freq->enable == J250F_FREQ_ENABLE &&
-               mmio_read(J250F_FRAME_MARKER_ADDRESS) == J250F_FRAME_DIRECT_MAGIC)
+               frame == J250F_FRAME_DIRECT_MAGIC)
         ++freq_armed;
       else
         freq_armed = 0;
@@ -810,11 +816,12 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         log_event(0x434E524BU /* "KRNC" */, kbug, kcpus, kticks, kproc);
       }
     }
-    if (kbase != 0U && lo - last_btn_tick >= btn_ticks) {
+    if (kbase != 0U) peripherals_ready = 1;
+    if (peripherals_ready && lo - last_btn_tick >= btn_ticks) {
       last_btn_tick = lo;
       buttons_poll(spmi_ch, &btn_prev, &btn_seq);
     }
-    if (kbase != 0U && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
+    if (peripherals_ready && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
       last_battery_tick = lo;
       cpu1_sample_battery(counter_hz);
     }
