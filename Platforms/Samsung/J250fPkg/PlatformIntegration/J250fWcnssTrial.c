@@ -20,6 +20,7 @@
 #include "RpmSmd.h"
 #include "wcnss_image.h"
 #include "WcnssTrialCore.h"
+#include "../J250fEmmcDxe/J250fDvfs.h"
 #define REPORT_ADDR 0xD9000000U
 #define REPORT_WORDS 128U
 #define TRIAL_MAGIC 0x33574E4AU /* JNW3 */
@@ -123,6 +124,22 @@ STATIC EFI_STATUS ReadFile(CONST CHAR16 *Name,UINTN Limit,VOID **Data,UINTN *Siz
     if(EFI_ERROR(S)||N>Limit){FreePool(P);if(!EFI_ERROR(S))S=EFI_BAD_BUFFER_SIZE;break;}
     *Data=P;*Size=N;S=EFI_SUCCESS;break;
   }FreePool(Handles);return S;
+}
+
+/* The live WCNSS handoff already holds PM8917 L7 at 1.8 V and S2 at
+ * TURBO. A missing marker leaves the boot clock unchanged. */
+STATIC VOID ArmClockTrial(VOID) {
+  STATIC CONST CHAR8 Token[] = "J250F-CPU-THERMAL-V1";
+  VOID *Data = NULL;
+  UINTN Size = 0;
+  if (!Reserved(J250F_FREQ_REPORT,4096U)) return;
+  if (EFI_ERROR(ReadFile(L"\\J250F-CPU.bin",sizeof(Token)-1,&Data,&Size))) return;
+  if (Size == sizeof(Token)-1 && CompareMem(Data,Token,Size)==0) {
+    ZeroMem((VOID *)(UINTN)J250F_FREQ_REPORT,64);
+    *(volatile UINT32 *)(UINTN)J250F_FREQ_REPORT = J250F_FREQ_ENABLE;
+    WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_FREQ_REPORT,64);
+  }
+  FreePool(Data);
 }
 
 STATIC int WaitForWlanControl(CONST struct wt_io *Io,struct wt_chan *Wlan){
@@ -350,6 +367,7 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
     FreePool(Data);FreePool(LiveMarker);FreePool(Packet);FreePool(Nv);
     mReport[7]=Chan.local;
     mReport[1]=MacSize?7:6;Mark(NULL,LIVE_STAGE,LIVE_VALUE);
+    if(MacSize)ArmClockTrial();
     return;
   }
   Rc=wt_open(&Io,&Chan);Mark(NULL,29,(UINT32)Rc);if(Rc)goto Done;

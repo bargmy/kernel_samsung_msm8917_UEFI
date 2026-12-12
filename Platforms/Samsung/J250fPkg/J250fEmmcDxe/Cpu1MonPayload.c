@@ -8,6 +8,8 @@
 #include <Protocol/J250fButtonState.h>
 #include <Protocol/J250fFrameBuffer.h>
 #include "J250fSdccTrace.h"
+#define J250F_CPU1_PAYLOAD
+#include "J250fDvfs.h"
 
 #define CPU1_MAILBOX_MAGIC 0x43505531U /* "CPU1" */
 #define CPU1_CRASH_BASE    0xD8001100U
@@ -338,9 +340,11 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
   mmio_write(USB_BASE + DEVICEADDR, 0);
   mmio_write(USB_BASE + SETUPSTAT, mmio_read(USB_BASE + SETUPSTAT));
   mmio_write(USB_BASE + EPCOMPLETE, mmio_read(USB_BASE + EPCOMPLETE));
-  while (mmio_read(USB_BASE + EPPRIME) != 0) {}
+  for (uint32_t n=0; mmio_read(USB_BASE + EPPRIME) != 0; ++n)
+    if (n >= 100000U) return;
   mmio_write(USB_BASE + EPFLUSH, 0xFFFFFFFFU);
-  while (mmio_read(USB_BASE + EPFLUSH) != 0) {}
+  for (uint32_t n=0; mmio_read(USB_BASE + EPFLUSH) != 0; ++n)
+    if (n >= 100000U) return;
 
   zero_mem(qh, 2U * sizeof(USB_QH));
   qh[0].Config = (64U << 16) | QH_IOS | QH_ZLT;
@@ -551,7 +555,9 @@ static int usb_poll(volatile CPU1_MAILBOX *mbox) {
   if (setup_stat & 1U) {
     USB_SETUP s;
     g_recovery_pending = 0;
+    uint32_t retries = 1024;
     do {
+      if (!--retries) return 0;
       mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_TRIPWIRE);
       copy_mem(&s, qh[0].Setup, 8U);
     } while ((mmio_read(USB_BASE + USBCMD) & CMD_TRIPWIRE) == 0U);
@@ -710,6 +716,9 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
   uint32_t last_battery_tick = 0;
+  volatile struct cpu_freq *freq = (volatile struct cpu_freq *)J250F_FREQ_REPORT;
+  uint32_t freq_tick = 0, freq_armed = 0;
+  zero_mem((void *)freq, sizeof(*freq));
   uint32_t last_sdcc_tick = 0;
   uint32_t display_row = 0;
   uint32_t spmi_ch;
@@ -745,6 +754,19 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
     mbox->CntpctLo = lo;
     mbox->CntpctHi = hi;
+    /* Independent of the optional kernel-symbol monitor. Only start after
+       Windows publishes the direct framebuffer and the power votes are up. */
+    if (counter_hz == 19200000U && lo - freq_tick >= 1920000U) {
+      uint32_t elapsed = lo - freq_tick;
+      freq_tick = lo;
+      if (freq_armed >= 450U) /* allow 45 seconds for Windows startup */
+        cpu1_scale(freq, elapsed);
+      else if (freq->enable == J250F_FREQ_ENABLE &&
+               mmio_read(J250F_FRAME_MARKER_ADDRESS) == J250F_FRAME_DIRECT_MAGIC)
+        ++freq_armed;
+      else
+        freq_armed = 0;
+    }
     wdt_en = mmio_read(WDT0_EN);
     wdt_sts = mmio_read(WDT0_STS);
     mbox->WdtEn = wdt_en;
