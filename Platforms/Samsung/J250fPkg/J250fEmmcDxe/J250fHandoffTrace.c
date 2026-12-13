@@ -219,17 +219,9 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     mLogging = TRUE;
     KernelBase = FindWindowsKernel();
     if ((KernelBase & 1U) != 0) {
-      J250fCpu1MonSetKernelBase(KernelBase);
       HANDOFF_MESSAGE("[WP81 KERNEL] physical base=%08x, monitoring bugcheck data\r\n",
                       KernelBase & ~1U);
-#if defined(J250F_ADB_RAM_EXECUTION)
-      if (!mPhonePaused) {
-        mPhonePaused = TRUE;
-        HANDOFF_MESSAGE("[WP81] CPU1MON recovery window before firmware exit: 15s\r\n");
-        for (UINTN Second = 0; Second < 15; ++Second)
-          MicroSecondDelay(1000000);
-      }
-#endif
+
     }
     if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
       Record->Flags &= ~J250F_BREADCRUMB_WINDOWS_KERNEL;
@@ -240,6 +232,16 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
       MemoryFence();
     }
     if ((KernelBase & 1U) != 0) {
+#if defined(J250F_ADB_RAM_EXECUTION)
+      if (!mPhonePaused && Record->Magic == J250F_BREADCRUMB_MAGIC) {
+        mPhonePaused = TRUE;
+        HANDOFF_MESSAGE("[WP81] CPU0 stopped before EBS. USB resume required.\r\n");
+        Record->DebugHold = 1;
+        MemoryFence();
+        while (Record->DebugHold != 0) CpuPause();
+      }
+#endif
+      J250fCpu1MonSetKernelBase(KernelBase);
       // Restore tables while boot services are still legal. The exit event
       // must not invoke CalculateCrc32 after the loader relinquishes them.
       J250fHandoffTraceStop();
@@ -310,11 +312,11 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
                     (UINT32)Type, Status, Caller, (UINT32)Bytes);
 #if defined(J250F_ADB_RAM_EXECUTION)
     if (Type == EfiResetCold || Type == EfiResetWarm) {
-      /* CPU1MON serves USB independently. Avoid boot services here since
-         ResetSystem can be called at high TPL with interrupts masked. */
-      HANDOFF_MESSAGE("[WP81 HANDOFF] Holding reset for 30 seconds\r\n");
-      for (UINTN Second = 0; Second < 30; Second++)
-        MicroSecondDelay(1000000);
+      volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
+      HANDOFF_MESSAGE("[WP81] CPU0 stopped before reset. USB resume required.\r\n");
+      Record->DebugHold = 2;
+      MemoryFence();
+      while (Record->DebugHold != 0) CpuPause();
     }
 #endif
     mLogging = FALSE;

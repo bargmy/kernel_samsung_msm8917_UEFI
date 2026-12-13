@@ -374,6 +374,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
         J250fRamLogWrite(Text, Len);
       }
     }
+    Record->DebugHold = 0;
     Record->Flags = 0;
     Record->VirtualMapStage = J250fVirtualMapNotStarted;
     Record->RuntimeImageBase = 0;

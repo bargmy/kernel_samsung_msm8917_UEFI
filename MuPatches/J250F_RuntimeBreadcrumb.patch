@@ -67,8 +67,8 @@
 +#if defined (J250F_ADB_RAM_EXECUTION)
 +    if (EfiAtRuntime () && (Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) &&
 +        (Record->WindowsKernelBase & 1U) && (ResetType == EfiResetCold || ResetType == EfiResetWarm)) {
-+      for (UINTN Second = 0; Second < 30; ++Second)
-+        MicroSecondDelay (1000000);
++      Record->DebugHold = 3;
++      while (Record->DebugHold != 0) CpuPause ();
 +    }
 +#endif
 +  }

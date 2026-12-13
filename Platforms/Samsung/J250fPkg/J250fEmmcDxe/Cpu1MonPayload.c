@@ -506,7 +506,8 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
     return;
   case REQ_REBOOT_RECOVERY:
     if (s->Type != 0x40U || s->Value != 0U || s->Index != 0U ||
-        s->Length != 0U || mbox->KernelBase == 0U) {
+        s->Length != 0U || (mbox->KernelBase == 0U &&
+        (mmio_read(0xA7FFF000U) != 0x3142524AU || mmio_read(0xA7FFF04CU) == 0U))) {
       usb_stall_ep0();
       return;
     }

@@ -40,6 +40,7 @@ typedef struct {
   UINT32 ExceptionIfsr;
   UINT32 ExceptionIfar;
   UINT32 WindowsKernelBase;
+  UINT32 DebugHold; /* Offset 76, zero to resume. */
 } J250F_RUNTIME_BREADCRUMB;
 
 #endif
