@@ -199,7 +199,9 @@ STATIC UINT32 FindWindowsKernel(VOID) {
 }
 
 VOID EFIAPI J250fHandoffTraceStop(VOID);
+#if defined(J250F_ADB_RAM_EXECUTION)
 STATIC BOOLEAN mPhonePaused;
+#endif
 
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
