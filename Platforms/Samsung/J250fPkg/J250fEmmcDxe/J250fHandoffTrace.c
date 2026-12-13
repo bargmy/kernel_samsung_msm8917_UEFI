@@ -198,6 +198,9 @@ STATIC UINT32 FindWindowsKernel(VOID) {
   return KernelBase;
 }
 
+VOID EFIAPI J250fHandoffTraceStop(VOID);
+STATIC BOOLEAN mPhonePaused;
+
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
   BOOLEAN Trace = Active();
@@ -217,7 +220,14 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
       J250fCpu1MonSetKernelBase(KernelBase);
       HANDOFF_MESSAGE("[WP81 KERNEL] physical base=%08x, monitoring bugcheck data\r\n",
                       KernelBase & ~1U);
-      KernelBase = 0; /* The remaining hooks use the RT recovery kernel layout. */
+#if defined(J250F_ADB_RAM_EXECUTION)
+      if (!mPhonePaused) {
+        mPhonePaused = TRUE;
+        HANDOFF_MESSAGE("[WP81] CPU1MON recovery window before firmware exit: 15s\r\n");
+        for (UINTN Second = 0; Second < 15; ++Second)
+          MicroSecondDelay(1000000);
+      }
+#endif
     }
     if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
       Record->Flags &= ~J250F_BREADCRUMB_WINDOWS_KERNEL;
@@ -227,7 +237,11 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
         Record->Flags |= J250F_BREADCRUMB_WINDOWS_KERNEL;
       MemoryFence();
     }
-    if (KernelBase != 0) {
+    if ((KernelBase & 1U) != 0) {
+      // Restore tables while boot services are still legal. The exit event
+      // must not invoke CalculateCrc32 after the loader relinquishes them.
+      J250fHandoffTraceStop();
+    } else if (KernelBase != 0) {
 #if defined(J250F_ADB_RAM_EXECUTION)
 #if defined(J250F_EMMC_QCOM) && J250F_EMMC_QCOM
       // QCOM2466 sdbus writes CORE_PWRCTL_CTL itself.
@@ -293,10 +307,10 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
     HANDOFF_MESSAGE("[WP81 HANDOFF] ResetSystem REQUEST type=%u status=%r caller=%p dataBytes=%u\r\n",
                     (UINT32)Type, Status, Caller, (UINT32)Bytes);
 #if defined(J250F_ADB_RAM_EXECUTION)
-    if (Type == EfiResetCold) {
+    if (Type == EfiResetCold || Type == EfiResetWarm) {
       /* CPU1MON serves USB independently. Avoid boot services here since
          ResetSystem can be called at high TPL with interrupts masked. */
-      HANDOFF_MESSAGE("[WP81 HANDOFF] Holding cold reset for 30 seconds\r\n");
+      HANDOFF_MESSAGE("[WP81 HANDOFF] Holding reset for 30 seconds\r\n");
       for (UINTN Second = 0; Second < 30; Second++)
         MicroSecondDelay(1000000);
     }

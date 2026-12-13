@@ -62,6 +62,7 @@ STATIC VOID EFIAPI UsbExitBootServicesCallback(IN EFI_EVENT Event, IN VOID *Cont
   J250fRamLogExitState(J250F_EXIT_USB_ENTERED);
   J250fRamLogExitState(J250F_EXIT_USB_STOPPED);
   J250fHandoffTraceStop();
+  J250fRamLogExitState(7U); /* Trace teardown complete. */
 }
 
 typedef struct {
@@ -317,6 +318,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
         (UINT32)((Record->Flags & J250F_BREADCRUMB_VIRTUAL_MAP) != 0),
         (UINT32)((Record->Flags & J250F_BREADCRUMB_RESET) != 0));
       SerialPortWrite((UINT8 *)Text, Len);
+      J250fRamLogWrite(Text, Len);
       if (Record->VirtualMapStage >= J250fVirtualMapNotifyDrivers &&
           Record->VirtualMapStage <= J250fVirtualMapReturning) {
         Len = AsciiSPrint(Text, sizeof(Text),
@@ -324,12 +326,14 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
           Record->VirtualMapStage, Record->RuntimeImageBase,
           (UINT32)((Record->Flags & J250F_BREADCRUMB_RESET_PTR_CONVERTED) != 0));
         SerialPortWrite((UINT8 *)Text, Len);
+        J250fRamLogWrite(Text, Len);
       }
       if ((Record->Flags & J250F_BREADCRUMB_RESET) != 0) {
         Len = AsciiSPrint(Text, sizeof(Text),
           "[RAMLOG] ResetSystem type=%u status=0x%Lx size=%Lu runtime=%u\r\n",
           Record->ResetType, Record->ResetStatus, Record->ResetDataSize, Record->AtRuntime);
         SerialPortWrite((UINT8 *)Text, Len);
+        J250fRamLogWrite(Text, Len);
       }
       if ((Record->Flags & J250F_BREADCRUMB_CPU_EXCEPTION) != 0) {
         Len = AsciiSPrint(Text, sizeof(Text),
@@ -338,15 +342,23 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
           Record->ExceptionCpsr, Record->ExceptionDfsr, Record->ExceptionDfar,
           Record->ExceptionIfsr, Record->ExceptionIfar);
         SerialPortWrite((UINT8 *)Text, Len);
+        J250fRamLogWrite(Text, Len);
       }
       if ((Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) != 0) {
         UINT32 Base = Record->WindowsKernelBase;
-        if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((VOID *)(UINTN)Base)) {
+        if ((Base & EFI_PAGE_MASK) == 1U && Base >= 0x90000001U && Base < 0x93000000U &&
+            J250fPhoneKernelMatches((VOID *)(UINTN)(Base & ~1U))) {
+          CONST UINT32 *Bug = (CONST VOID *)(UINTN)((Base & ~1U) + J250F_WP81_BUGCHECK_RVA);
+          Len = AsciiSPrint(Text, sizeof(Text),
+            "[WP81] previous bugcheck=%08x args=%08x,%08x,%08x,%08x\r\n",
+            Bug[0], Bug[1], Bug[2], Bug[3], Bug[4]);
+        } else if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((VOID *)(UINTN)Base)) {
           CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
           Len = AsciiSPrint(Text, sizeof(Text),
             "[WINDOWS BUGCHECK] previous boot code=0x%08x parameters=%08x,%08x,%08x,%08x\r\n",
             BugCheck[0], BugCheck[1], BugCheck[2], BugCheck[3], BugCheck[4]);
           SerialPortWrite((UINT8 *)Text, Len);
+          J250fRamLogWrite(Text, Len);
           Len = AsciiSPrint(Text, sizeof(Text),
             "[WINDOWS KERNEL] after reboot loader=%08x cpus=%u ticks=%08x range=%08x process=%08x\r\n",
             J250F_WIN81_KERNEL_WORD(Base, J250F_WIN81_KE_LOADER_BLOCK_RVA),
@@ -359,6 +371,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
             "[WINDOWS BUGCHECK] kernel at %08x did not survive reboot\r\n", Base);
         }
         SerialPortWrite((UINT8 *)Text, Len);
+        J250fRamLogWrite(Text, Len);
       }
     }
     Record->Flags = 0;
@@ -373,6 +386,7 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       Len = AsciiSPrint(Text, sizeof(Text),
         "[RAMLOG] previous boot ExitBootServices stage=%u\r\n", PreviousExitState);
       SerialPortWrite((UINT8 *)Text, Len);
+      J250fRamLogWrite(Text, Len);
     }
   }
   J250fRamLogMarker(0, TRUE);
