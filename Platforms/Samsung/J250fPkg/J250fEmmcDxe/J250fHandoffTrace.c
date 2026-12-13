@@ -1,4 +1,4 @@
-/** Pre-OS handoff trace; never suppresses a reset or changes image policy.
+/** Pre-OS handoff trace; with a DEBUG capture window before cold reset.
     SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <Uefi.h>
 #include <Guid/GlobalVariable.h>
@@ -9,6 +9,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <J250fRamLog.h>
@@ -279,10 +280,18 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
     Caller = __builtin_extract_return_addr(__builtin_return_address(0));
 #endif
     mLogging = TRUE;
-    /* Do not dereference ResetData or stop the reset. Caller can be matched
-       with the loaded image range to distinguish bootmgr and firmware. */
+    /* Do not dereference ResetData. Log the caller while it is available. */
     HANDOFF_MESSAGE("[WP81 HANDOFF] ResetSystem REQUEST type=%u status=%r caller=%p dataBytes=%u\r\n",
                     (UINT32)Type, Status, Caller, (UINT32)Bytes);
+#if defined(J250F_ADB_RAM_EXECUTION)
+    if (Type == EfiResetCold) {
+      /* CPU1MON serves USB independently. Avoid boot services here since
+         ResetSystem can be called at high TPL with interrupts masked. */
+      HANDOFF_MESSAGE("[WP81 HANDOFF] Holding cold reset for 30 seconds\r\n");
+      for (UINTN Second = 0; Second < 30; Second++)
+        MicroSecondDelay(1000000);
+    }
+#endif
     mLogging = FALSE;
   }
   mReset(Type, Status, Bytes, Data);
