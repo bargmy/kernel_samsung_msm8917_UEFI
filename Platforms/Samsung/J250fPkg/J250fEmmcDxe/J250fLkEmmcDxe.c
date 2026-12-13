@@ -345,8 +345,14 @@ InstallDisk(VOID) {
                      mDisk.Lk.NumberOfBlocks - Blocks, Blocks, Copies + Bytes)) &&
           j250f_view_init(&mWindowsView, mDisk.Lk.NumberOfBlocks, Copies,
             Copies + J250F_VIEW_SECTOR_SIZE, Copies + 2 * Bytes - J250F_VIEW_SECTOR_SIZE,
-            Copies + Bytes) == J250F_VIEW_OK)
+            Copies + Bytes) == J250F_VIEW_OK) {
+        if (j250f_view_select_os(&mWindowsView, Copies + J250F_VIEW_SECTOR_SIZE,
+                                 ReadWindowsBacking, &mDisk.Lk) != J250F_VIEW_OK) {
+          gBS->FreePool(Copies);
+          return EFI_VOLUME_CORRUPTED;
+        }
         mDisk.Media.LastBlock = mWindowsView.sectors - 1;
+      }
       gBS->FreePool(Copies);
     }
   }
