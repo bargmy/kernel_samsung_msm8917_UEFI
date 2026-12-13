@@ -10,6 +10,9 @@
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
+#include <Library/ArmSmcLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Protocol/Rng.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <J250fRamLog.h>
@@ -314,6 +317,14 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
     if (Type == EfiResetCold || Type == EfiResetWarm) {
       volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
       HANDOFF_MESSAGE("[WP81] CPU0 stopped before reset. USB resume required.\r\n");
+      // Capture only return addresses within this loader image, never variable data.
+      UINTN Sp;
+      __asm__ volatile ("mov %0, sp" : "=r"(Sp));
+      for (UINTN I = Sp; I < Sp + 512 && (I >> 12) == (Sp >> 12); I += 4) {
+        UINT32 Word = *(volatile UINT32 *)I;
+        if ((Word & 1) && Word >= (UINTN)Caller - 0x2000 && Word < (UINTN)Caller + 0x85000)
+          HANDOFF_MESSAGE("[WP81] reset stack +%x return=%08x\r\n", (UINT32)(I-Sp), Word);
+      }
       Record->DebugHold = 2;
       MemoryFence();
       while (Record->DebugHold != 0) CpuPause();
@@ -505,6 +516,110 @@ STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
 }
 
 #if defined(J250F_ADB_RAM_EXECUTION)
+STATIC EFI_GUID mRngGuid = EFI_RNG_PROTOCOL_GUID;
+STATIC EFI_RNG_ALGORITHM mRaw = EFI_RNG_ALGORITHM_RAW;
+STATIC EFI_HANDLE mRandomHandle;
+STATIC EFI_GET_VARIABLE mGetVar;
+STATIC EFI_SET_VARIABLE mSetVar;
+STATIC EFI_LOCATE_HANDLE mLocateHandle;
+
+STATIC EFI_STATUS EFIAPI PhoneLocate(EFI_LOCATE_SEARCH_TYPE Type, EFI_GUID *Guid,
+                                    VOID *Key, UINTN *Size, EFI_HANDLE *Handles) {
+  EFI_STATUS Status = mLocateHandle(Type, Guid, Key, Size, Handles);
+  if (Type == ByProtocol && Guid && mReadySeen && !mLogging &&
+      (Status == EFI_NOT_FOUND || CompareGuid(Guid, &mRngGuid))) {
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81] LocateHandle %g -> %r\r\n", Guid, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC BOOLEAN IdentityName(CHAR16 *Name) {
+  return Name && (!StrCmp(Name,L"DeviceID") || !StrCmp(Name,L"CopyOfDeviceID") ||
+                  !StrCmp(Name,L"DeviceIDVersion"));
+}
+
+STATIC EFI_STATUS EFIAPI PhoneRead(CHAR16 *Name, EFI_GUID *Guid, UINT32 *Attrs,
+                                  UINTN *Size, VOID *Data) {
+  EFI_STATUS Status = mGetVar(Name, Guid, Attrs, Size, Data);
+  if (IdentityName(Name) && !mLogging) {
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81] GetVariable %s -> %r\r\n", Name, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI PhoneWrite(CHAR16 *Name, EFI_GUID *Guid, UINT32 Attrs,
+                                   UINTN Size, VOID *Data) {
+  EFI_STATUS Status = mSetVar(Name, Guid, Attrs, Size, Data);
+  if (IdentityName(Name) && !mLogging) {
+    mLogging = TRUE;
+    HANDOFF_MESSAGE("[WP81] SetVariable %s bytes=%u -> %r\r\n", Name, (UINT32)Size, Status);
+    mLogging = FALSE;
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI PhoneRngInfo(EFI_RNG_PROTOCOL *This, UINTN *Size, EFI_RNG_ALGORITHM *List) {
+  if (!This || !Size) return EFI_INVALID_PARAMETER;
+  if (*Size < sizeof(mRaw)) { *Size = sizeof(mRaw); return EFI_BUFFER_TOO_SMALL; }
+  if (!List) return EFI_INVALID_PARAMETER;
+  *Size = sizeof(mRaw);
+  CopyMem(List, &mRaw, sizeof(mRaw));
+  return EFI_SUCCESS;
+}
+
+// Qualcomm SCM32 TZ_PRNG_GETDATA_ID. Never substitute timer data on failure.
+STATIC BOOLEAN PhoneScm(UINT32 Id, UINT32 Info, UINT32 First, UINT32 Second, UINT32 Expected) {
+  ARM_SMC_ARGS Args;
+  ZeroMem(&Args,sizeof(Args));
+  Args.Arg0 = Id; Args.Arg1 = Info; Args.Arg2 = First; Args.Arg3 = Second;
+  for (UINTN I = 0; I < 64; ++I) {
+    ArmCallSmc(&Args);
+    if (Args.Arg0 != 1) break;
+  }
+  return Args.Arg0 == 0 && Args.Arg1 == Expected;
+}
+
+STATIC EFI_STATUS EFIAPI PhoneRandom(EFI_RNG_PROTOCOL *This, EFI_RNG_ALGORITHM *Algorithm,
+                                    UINTN Count, UINT8 *Output) {
+  UINT8 Scratch[128];
+  UINT8 *Block = (UINT8 *)(((UINTN)Scratch + 63) & ~(UINTN)63);
+  EFI_STATUS Status = EFI_SUCCESS;
+  if (!This || !Output || !Count) return EFI_INVALID_PARAMETER;
+  if (Algorithm && !CompareGuid(Algorithm, &mRaw)) return EFI_UNSUPPORTED;
+  while (Count) {
+    UINTN Take = MIN(Count, 64);
+    ZeroMem(Block, 64);
+    WriteBackInvalidateDataCacheRange(Block, 64);
+    BOOLEAN Ok = PhoneScm(0x02000A01U, 0x22, (UINT32)(UINTN)Block, 64, 0);
+    InvalidateDataCacheRange(Block, 64);
+    if (!Ok || IsZeroBuffer(Block, 64)) { Status = EFI_DEVICE_ERROR; break; }
+    CopyMem(Output, Block, Take);
+    Output += Take;
+    Count -= Take;
+  }
+  ZeroMem(Block, 64);
+  WriteBackInvalidateDataCacheRange(Block, 64);
+  HANDOFF_MESSAGE("[WP81] GetRNG -> %r\r\n", Status);
+  return Status;
+}
+STATIC EFI_RNG_PROTOCOL mRandom = {PhoneRngInfo, PhoneRandom};
+STATIC VOID RegisterRandom(VOID) {
+  VOID *Existing;
+  EFI_STATUS Status = gBS->LocateProtocol(&mRngGuid, NULL, &Existing);
+  if (Status == EFI_NOT_FOUND && PhoneScm(0x02000601, 1, 0x02000A01, 0, 1)) {
+    UINT8 Sample[8];
+    Status = PhoneRandom(&mRandom, NULL, sizeof(Sample), Sample);
+    ZeroMem(Sample, sizeof(Sample));
+    if (!EFI_ERROR(Status))
+      Status = gBS->InstallProtocolInterface(&mRandomHandle, &mRngGuid, EFI_NATIVE_INTERFACE, &mRandom);
+  }
+  HANDOFF_MESSAGE("[WP81] RNG availability -> %r\r\n", Status);
+}
+
 STATIC EFI_GUID mBatteryGuid = {0x840cb643,0x8198,0x428a,{0xa8,0xb3,0xa0,0x72,0xce,0x57,0xcd,0xb9}};
 STATIC EFI_HANDLE mBatteryHandle;
 STATIC EFI_STATUS EFIAPI PhoneBatteryStatus(VOID *This, UINT32 *Soc, UINT32 *Capacity, INT32 *Current) {
@@ -549,6 +664,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     return EFI_NOT_READY;
 
 #if defined(J250F_ADB_RAM_EXECUTION)
+  RegisterRandom();
   if (mBatteryHandle == NULL) {
     *(volatile UINT32 *)(UINTN)0xD8007014U = 0x42545459U;
     MemoryFence();
@@ -573,6 +689,11 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     mOutStr = gST->ConOut->OutputString; mOutCalls = 0;
     gST->ConOut->OutputString = TraceOutStr;
   }
+#if defined(J250F_ADB_RAM_EXECUTION)
+  mLocateHandle = gBS->LocateHandle; gBS->LocateHandle = PhoneLocate;
+  mGetVar = gRT->GetVariable; gRT->GetVariable = PhoneRead;
+  mSetVar = gRT->SetVariable; gRT->SetVariable = PhoneWrite;
+#endif
   gBS->LoadImage = TraceLoad; gBS->StartImage = TraceStart;
   gBS->ExitBootServices = TraceExit; gRT->ResetSystem = TraceReset;
   gBS->GetMemoryMap = TraceGetMemMap;
@@ -587,6 +708,10 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
+#if defined(J250F_ADB_RAM_EXECUTION)
+    gBS->LocateHandle = mLocateHandle;
+    gRT->GetVariable = mGetVar; gRT->SetVariable = mSetVar;
+#endif
     gBS->LoadImage = mLoad; gBS->StartImage = mStart;
     gBS->ExitBootServices = mExit; gRT->ResetSystem = mReset;
     gBS->GetMemoryMap = mGetMemMap;
@@ -612,6 +737,11 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (!mInstalled) return;
   mInstalled = FALSE;
   mReadySeen = FALSE;
+#if defined(J250F_ADB_RAM_EXECUTION)
+  if (gBS->LocateHandle == PhoneLocate) { gBS->LocateHandle = mLocateHandle; BsChanged = TRUE; }
+  if (gRT->GetVariable == PhoneRead) { gRT->GetVariable = mGetVar; RtChanged = TRUE; }
+  if (gRT->SetVariable == PhoneWrite) { gRT->SetVariable = mSetVar; RtChanged = TRUE; }
+#endif
   if (gBS->LoadImage == TraceLoad) { gBS->LoadImage = mLoad; BsChanged = TRUE; }
   if (gBS->StartImage == TraceStart) { gBS->StartImage = mStart; BsChanged = TRUE; }
   if (gBS->ExitBootServices == TraceExit) { gBS->ExitBootServices = mExit; BsChanged = TRUE; }
