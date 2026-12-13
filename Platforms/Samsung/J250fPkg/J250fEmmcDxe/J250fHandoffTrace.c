@@ -351,7 +351,7 @@ STATIC EFI_STATUS EFIAPI TraceLocateProto(
   EFI_STATUS Status = mLocateProto(Protocol, Registration, Interface);
   if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
     PollUsbSafe();
-    if (mLocateCalls < 12) {
+    if (mLocateCalls < 128) {
       mLogging = TRUE;
       mLocateCalls++;
       HANDOFF_MESSAGE("[WP81 HANDOFF] LocateProto #%u %g -> %r\r\n",
@@ -367,11 +367,11 @@ STATIC EFI_STATUS EFIAPI TraceHandleProto(
   EFI_STATUS Status = mHandleProto(Handle, Protocol, Interface);
   if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging) {
     PollUsbSafe();
-    if (mHandleCalls < 12) {
+    if (mHandleCalls < 128) {
       mLogging = TRUE;
       mHandleCalls++;
-      HANDOFF_MESSAGE("[WP81 HANDOFF] HandleProto #%u %g -> %r\r\n",
-                      mHandleCalls, Protocol, Status);
+      HANDOFF_MESSAGE("[WP81 HANDOFF] HandleProto #%u %g -> %r handle=%p\r\n",
+                      mHandleCalls, Protocol, Status, Handle);
       mLogging = FALSE;
     }
   }
@@ -428,7 +428,7 @@ STATIC EFI_STATUS EFIAPI TraceOpenProto(
   IN EFI_HANDLE AgentHandle, IN EFI_HANDLE ControllerHandle, IN UINT32 Attributes) {
   EFI_STATUS Status;
   UINT32 Call = 0;
-  if (mInstalled && mReadySeen && mMemMapCalls >= 7 && !mLogging && mOpenCalls < 36) {
+  if (mInstalled && mReadySeen && mMemMapCalls > 0 && !mLogging && mOpenCalls < 128) {
     Call = ++mOpenCalls;
     mLogging = TRUE;
     HANDOFF_MESSAGE("[WP81 HANDOFF] OpenProto #%u ENTER handle=%p %g attrs=0x%x\r\n",
@@ -504,6 +504,41 @@ STATIC EFI_STATUS Crc(EFI_TABLE_HEADER *Header) {
   return gBS->CalculateCrc32(Header, Header->HeaderSize, &Header->CRC32);
 }
 
+#if defined(J250F_ADB_RAM_EXECUTION)
+STATIC EFI_GUID mBatteryGuid = {0x840cb643,0x8198,0x428a,{0xa8,0xb3,0xa0,0x72,0xce,0x57,0xcd,0xb9}};
+STATIC EFI_HANDLE mBatteryHandle;
+STATIC EFI_STATUS EFIAPI PhoneBatteryStatus(VOID *This, UINT32 *Soc, UINT32 *Capacity, INT32 *Current) {
+  volatile UINT32 *Gauge = (volatile UINT32 *)(UINTN)0xD8007008U;
+  UINT32 Before, State, Rate, Millivolts;
+  if (!This || !Soc || !Capacity || !Current) return EFI_INVALID_PARAMETER;
+  Before = Gauge[2];
+  MemoryFence();
+  State = Gauge[0];
+  Rate = Gauge[1];
+  MemoryFence();
+  Millivolts = (State >> 10) & 0x1FFFU;
+  if ((Before & 1) || Before != Gauge[2] || !(State & BIT31) ||
+      Millivolts < 2500 || Millivolts > 4700 || (State & 1023) > 1000)
+    return EFI_NOT_READY;
+  *Soc = (State & 1023) / 10;
+  *Capacity = 2600;
+  *Current = Rate <= 20000 ? (INT32)(Rate * 1000 / Millivolts) : 0;
+  if (State & BIT23) *Current = -*Current;
+  HANDOFF_MESSAGE("[WP81] battery SOC=%u mV=%u\r\n", *Soc, Millivolts);
+  return EFI_SUCCESS;
+}
+STATIC EFI_STATUS EFIAPI PhoneCharge(VOID *This, UINT32 Limit, UINT32 Target, VOID *Token) {
+  (VOID)This; (VOID)Limit; (VOID)Target; (VOID)Token;
+  // No software ownership of the charger or asynchronous completion.
+  return EFI_UNSUPPORTED;
+}
+STATIC struct {
+  EFI_STATUS (EFIAPI *Status)(VOID *, UINT32 *, UINT32 *, INT32 *);
+  EFI_STATUS (EFIAPI *Charge)(VOID *, UINT32, UINT32, VOID *);
+  UINT32 Revision;
+} mBattery = {PhoneBatteryStatus, PhoneCharge, 0x10001};
+#endif
+
 EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   EFI_TPL Tpl;
   EFI_STATUS Status;
@@ -512,6 +547,14 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   if (!gBS || !gRT || !gBS->LoadImage || !gBS->StartImage ||
       !gBS->ExitBootServices || !gRT->ResetSystem || !gBS->CalculateCrc32)
     return EFI_NOT_READY;
+
+#if defined(J250F_ADB_RAM_EXECUTION)
+  if (mBatteryHandle == NULL) {
+    *(volatile UINT32 *)(UINTN)0xD8007014U = 0x42545459U;
+    MemoryFence();
+    (VOID)gBS->InstallProtocolInterface(&mBatteryHandle, &mBatteryGuid, EFI_NATIVE_INTERFACE, &mBattery);
+  }
+#endif
   Tpl = gBS->RaiseTPL(TPL_HIGH_LEVEL);
   mReadySeen = FALSE;
   BsCrc = gBS->Hdr.CRC32; RtCrc = gRT->Hdr.CRC32;

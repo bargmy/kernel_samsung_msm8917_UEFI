@@ -753,6 +753,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mmio_write(0xD8007008U, 0U);
   mmio_write(0xD800700CU, 0xFFFFFFFFU);
   mmio_write(0xD8007010U, 0U);
+  mmio_write(0xD8007014U, 0U);
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 4;
@@ -853,7 +854,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
                   (mmio_read(0xA7FFF004U) & 2U);
       if (!resetting) buttons_poll(spmi_ch, &btn_prev, &btn_seq);
     }
-    if (peripherals_ready && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
+    if ((peripherals_ready || mmio_read(0xD8007014U) == 0x42545459U) && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
       last_battery_tick = lo;
       cpu1_sample_battery(counter_hz);
     }
