@@ -17,6 +17,18 @@
 
 #define J250F_WIN81_KERNEL_WORD(Base, Rva) (*(CONST volatile UINT32 *)(UINTN)((Base) + (Rva)))
 
+#define J250F_WP81_BUGCHECK_RVA 0x001CCA20U
+STATIC inline BOOLEAN
+J250fPhoneKernelMatches(IN CONST VOID *Image)
+{
+  CONST UINT32 *Header = Image;
+  STATIC CONST UINT8 Signature[8] = {0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF};
+  return (Header[0] & 0xFFFFU) == 0x5A4D && Header[0x3C / 4] == 0xF8 &&
+    Header[0xF8 / 4] == 0x00004550 && (Header[0xFC / 4] & 0xFFFFU) == 0x01C4 &&
+    Header[0x100 / 4] == 0x53D862D1 && Header[0x148 / 4] == 0x0052F000 &&
+    CompareMem((CONST UINT8 *)Image + 0x1600, Signature, sizeof(Signature)) == 0;
+}
+
 STATIC inline BOOLEAN
 J250fWindowsKernelAddress(IN UINT64 Base)
 {

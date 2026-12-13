@@ -181,6 +181,9 @@ STATIC UINT32 FindWindowsKernel(VOID) {
       continue;
     End = Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE;
     for (Base = Entry->PhysicalStart; Base + J250F_WIN81_KERNEL_SPAN <= End; Base += EFI_PAGE_SIZE) {
+      if (Base >= 0x90000000U && Base < 0x93000000U &&
+          J250fPhoneKernelMatches((CONST VOID *)(UINTN)Base))
+        return (UINT32)Base | 1U;
       if (J250fWindowsKernelAddress(Base) && J250fWindowsKernelMatches((CONST VOID *)(UINTN)Base)) {
         CONST UINT32 *BugCheck = (CONST VOID *)(UINTN)(Base + J250F_WIN81_BUGCHECK_RVA);
 
@@ -210,6 +213,12 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
     J250fRamLogExitState(J250F_EXIT_ENTERED);
     mLogging = TRUE;
     KernelBase = FindWindowsKernel();
+    if ((KernelBase & 1U) != 0) {
+      J250fCpu1MonSetKernelBase(KernelBase);
+      HANDOFF_MESSAGE("[WP81 KERNEL] physical base=%08x, monitoring bugcheck data\r\n",
+                      KernelBase & ~1U);
+      KernelBase = 0; /* The remaining hooks use the RT recovery kernel layout. */
+    }
     if (Record->Magic == J250F_BREADCRUMB_MAGIC) {
       Record->Flags &= ~J250F_BREADCRUMB_WINDOWS_KERNEL;
       Record->WindowsKernelBase = KernelBase;

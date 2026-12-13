@@ -808,6 +808,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       log_event(0x43544457U /* "WDTC" */, wdt_en, wdt_sts, mmio_read(WDT0_BARK), mmio_read(WDT0_BITE));
     }
     kbase = mbox->KernelBase;
+    uint32_t phone_kernel = kbase & 1U;
+    kbase &= ~1U;
     if (kbase != 0U) {
       trace_sdcc(lo, counter_hz, 0);
       if (mmio_read(J250F_SDCC_POWER_ARM) != 0U)
@@ -829,10 +831,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
           }
         }
       }
-      uint32_t kbug = mmio_read(kbase + WIN81_BUGCHECK_RVA);
-      uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + WIN81_KE_NUMBER_PROCESSORS_RVA);
-      uint32_t kticks = mmio_read(kbase + WIN81_KE_TICK_COUNT_RVA);
-      uint32_t kproc = mmio_read(kbase + WIN81_PS_INITIAL_PROCESS_RVA);
+      uint32_t kbug = mmio_read(kbase + (phone_kernel ? 0x001CCA20U : WIN81_BUGCHECK_RVA));
+      uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + (phone_kernel ? 0x002270EFU : WIN81_KE_NUMBER_PROCESSORS_RVA));
+      uint32_t kticks = mmio_read(kbase + (phone_kernel ? 0x00226B80U : WIN81_KE_TICK_COUNT_RVA));
+      uint32_t kproc = mmio_read(kbase + (phone_kernel ? 0x00227F1CU : WIN81_PS_INITIAL_PROCESS_RVA));
       if (kbug != last_kbug || kcpus != last_kcpus || kticks != last_kticks || kproc != last_kproc) {
         last_kbug = kbug;
         last_kcpus = kcpus;
