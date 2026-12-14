@@ -202,9 +202,6 @@ STATIC UINT32 FindWindowsKernel(VOID) {
 }
 
 VOID EFIAPI J250fHandoffTraceStop(VOID);
-#if defined(J250F_ADB_RAM_EXECUTION)
-STATIC BOOLEAN mPhonePaused;
-#endif
 
 STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
   EFI_STATUS Status;
@@ -235,15 +232,6 @@ STATIC EFI_STATUS EFIAPI TraceExit(EFI_HANDLE Image, UINTN MapKey) {
       MemoryFence();
     }
     if ((KernelBase & 1U) != 0) {
-#if defined(J250F_ADB_RAM_EXECUTION)
-      if (!mPhonePaused && Record->Magic == J250F_BREADCRUMB_MAGIC) {
-        mPhonePaused = TRUE;
-        HANDOFF_MESSAGE("[WP81] CPU0 stopped before EBS. USB resume required.\r\n");
-        Record->DebugHold = 1;
-        MemoryFence();
-        while (Record->DebugHold != 0) CpuPause();
-      }
-#endif
       J250fCpu1MonSetKernelBase(KernelBase);
       // Restore tables while boot services are still legal. The exit event
       // must not invoke CalculateCrc32 after the loader relinquishes them.
