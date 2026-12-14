@@ -506,8 +506,7 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
     return;
   case REQ_REBOOT_RECOVERY:
     if (s->Type != 0x40U || s->Value != 0U || s->Index != 0U ||
-        s->Length != 0U || (mbox->KernelBase == 0U &&
-        (mmio_read(0xA7FFF000U) != 0x3142524AU || mmio_read(0xA7FFF04CU) == 0U))) {
+        s->Length != 0U || mbox->KernelBase == 0U) {
       usb_stall_ep0();
       return;
     }
@@ -753,7 +752,6 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mmio_write(0xD8007008U, 0U);
   mmio_write(0xD800700CU, 0xFFFFFFFFU);
   mmio_write(0xD8007010U, 0U);
-  mmio_write(0xD8007014U, 0U);
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 4;
@@ -810,8 +808,6 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       log_event(0x43544457U /* "WDTC" */, wdt_en, wdt_sts, mmio_read(WDT0_BARK), mmio_read(WDT0_BITE));
     }
     kbase = mbox->KernelBase;
-    uint32_t phone_kernel = kbase & 1U;
-    kbase &= ~1U;
     if (kbase != 0U) {
       trace_sdcc(lo, counter_hz, 0);
       if (mmio_read(J250F_SDCC_POWER_ARM) != 0U)
@@ -833,10 +829,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
           }
         }
       }
-      uint32_t kbug = mmio_read(kbase + (phone_kernel ? 0x001CCA20U : WIN81_BUGCHECK_RVA));
-      uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + (phone_kernel ? 0x002270EFU : WIN81_KE_NUMBER_PROCESSORS_RVA));
-      uint32_t kticks = mmio_read(kbase + (phone_kernel ? 0x00226B80U : WIN81_KE_TICK_COUNT_RVA));
-      uint32_t kproc = mmio_read(kbase + (phone_kernel ? 0x00227F1CU : WIN81_PS_INITIAL_PROCESS_RVA));
+      uint32_t kbug = mmio_read(kbase + WIN81_BUGCHECK_RVA);
+      uint32_t kcpus = (uint32_t)*(volatile uint8_t *)(uintptr_t)(kbase + WIN81_KE_NUMBER_PROCESSORS_RVA);
+      uint32_t kticks = mmio_read(kbase + WIN81_KE_TICK_COUNT_RVA);
+      uint32_t kproc = mmio_read(kbase + WIN81_PS_INITIAL_PROCESS_RVA);
       if (kbug != last_kbug || kcpus != last_kcpus || kticks != last_kticks || kproc != last_kproc) {
         last_kbug = kbug;
         last_kcpus = kcpus;
@@ -854,7 +850,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
                   (mmio_read(0xA7FFF004U) & 2U);
       if (!resetting) buttons_poll(spmi_ch, &btn_prev, &btn_seq);
     }
-    if ((peripherals_ready || mmio_read(0xD8007014U) == 0x42545459U) && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
+    if (peripherals_ready && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
       last_battery_tick = lo;
       cpu1_sample_battery(counter_hz);
     }

@@ -39,8 +39,6 @@ apply_patch_checked Silicon/Arm/Mu_Tiano ../../../MuPatches/J250F_ArmExceptionBr
 apply_patch_checked Common/Mu_Tiano_Plus ../../MuPatches/J250F_ADB_RAM_Execution.patch
 
 build_firmware() {
-  # The CPU1 mailbox ABI must match the DXE sources in this checkout.
-  PATH=/usr/lib/llvm-18/bin:$PATH python3 scripts/build_j250f_cpu1.py
   make -C BootShim/ARM UEFI_BASE=0x99000000 UEFI_SIZE=0x00300000
   # Submodules are prepared above; stuart_setup would recurse into unused tests.
   stuart_update -c Platforms/Samsung/J250FPkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANG38

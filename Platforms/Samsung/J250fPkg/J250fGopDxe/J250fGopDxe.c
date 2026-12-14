@@ -21,7 +21,6 @@
 #include <Guid/EventGroup.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/GraphicsOutput.h>
-#include <Protocol/EdidActive.h>
 #include <Protocol/J250fDisplaySync.h>
 #include <Protocol/J250fDisplayHandoff.h>
 #include <Protocol/J250fGpuHandoff.h>
@@ -395,7 +394,6 @@ STATIC VOID ComposePanelLog(UINTN FirstRow, BOOLEAN Visible) {
   }
 }
 
-STATIC BOOLEAN mPhoneBlank;
 STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   UINTN Total, I;
   UINTN FirstLogRow = mHeight;
@@ -405,7 +403,7 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   BOOLEAN LogVisible;
   (VOID)Event;
   (VOID)Context;
-  if (mPhoneBlank || !mShadowActive || !J250DisplayFirmwareDrawingAllowed()) return;
+  if (!mShadowActive || !J250DisplayFirmwareDrawingAllowed()) return;
   LogVisible = mPanelLog != NULL && mPanelLog->SuppressPanel &&
                mHeight >= 12 * J250F_PANEL_LOG_LINES;
   if (LogVisible || mPanelWasVisible) {
@@ -446,33 +444,6 @@ STATIC VOID EFIAPI ShadowSyncCallback(IN EFI_EVENT Event, IN VOID *Context) {
   if (Changed) WriteBackInvalidateDataCacheRange(mPixels, mFramebufferBytes);
 }
 
-/* MobileStartup ARM32 reads SetState at offset four. Keep panel rails
-   under aboot control and blank only the inherited BGR888 scanout. */
-typedef struct {
-  UINT32 Revision;
-  EFI_STATUS (EFIAPI *SetState)(VOID *, UINT32);
-} PHONE_DISPLAY_POWER;
-STATIC EFI_GUID mPowerGuid = {0xf352021d,0x9593,0x4432,{0xbf,0x04,0x67,0xb9,0xf3,0xb7,0x60,0x08}};
-STATIC EFI_GUID mActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
-STATIC EFI_EDID_ACTIVE_PROTOCOL mPanelEdid = {0, NULL}; // Fixed panel, no EDID.
-STATIC EFI_STATUS EFIAPI PhoneSetState(VOID *This, UINT32 State) {
-  EFI_TPL Old;
-  if (This == NULL || (State != 1 && State != 2)) return EFI_INVALID_PARAMETER;
-  if (!mShadowActive || !J250DisplayFirmwareDrawingAllowed()) return EFI_NOT_READY;
-  Old = gBS->RaiseTPL(TPL_NOTIFY);
-  mPhoneBlank = State == 1;
-  if (mPhoneBlank) {
-    ZeroMem(mPixels, mStride * mHeight * 3);
-    WriteBackInvalidateDataCacheRange(mPixels, mStride * mHeight * 3);
-  } else {
-    mShadowRepaint = TRUE;
-    ShadowSyncCallback(NULL, NULL);
-  }
-  gBS->RestoreTPL(Old);
-  return EFI_SUCCESS;
-}
-STATIC PHONE_DISPLAY_POWER mPhonePower = {0x10000, PhoneSetState};
-
 STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
   volatile J250F_FRAME_MARKER *Marker = (VOID *)(UINTN)J250F_FRAME_MARKER_ADDRESS;
   volatile J250_DISPLAY_HANDOFF *Handoff =
@@ -484,7 +455,6 @@ STATIC VOID EFIAPI ShadowEbsCallback(IN EFI_EVENT Event, IN VOID *Context) {
      scanout or republish sequence fields after ownership became visible. */
   if (!J250DisplayFirmwareDrawingAllowed()) return;
 
-  if (mPhoneBlank) { mPhoneBlank = FALSE; mShadowRepaint = TRUE; }
   ShadowSyncCallback(Event, Context);
   mShadowActive = FALSE;
   if (mWindowsDisplayStarted && (UINTN)mShadowBgrx == J250F_SHADOW_BASE &&
@@ -723,8 +693,6 @@ J250fGopPublish(IN EFI_HANDLE ImageHandle,
       if (Log->Magic == J250F_TEXT_LOG_MAGIC) mPanelLog = Log;
     }
     mShadowActive = TRUE;
-    (VOID)gBS->InstallProtocolInterface(&mHandle, &mActiveGuid, EFI_NATIVE_INTERFACE, &mPanelEdid);
-    (VOID)gBS->InstallProtocolInterface(&mHandle, &mPowerGuid, EFI_NATIVE_INTERFACE, &mPhonePower);
     (VOID)gBS->InstallProtocolInterface(&mHandle, &gJ250fDisplaySyncProtocolGuid,
                                         EFI_NATIVE_INTERFACE, &mDisplaySync);
     if (!EFI_ERROR(gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_NOTIFY,

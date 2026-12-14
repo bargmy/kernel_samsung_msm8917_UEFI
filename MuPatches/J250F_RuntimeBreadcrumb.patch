@@ -1,13 +1,12 @@
 --- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
 +++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
-@@ -8,6 +8,31 @@
+@@ -8,6 +8,30 @@
  **/
 
  #include "ResetSystem.h"
 +
 +#if defined (J250F_PLATFORM)
 +#include <Guid/EventGroup.h>
-+#include <Library/TimerLib.h>
 +#include <J250fRuntimeBreadcrumb.h>
 +
 +STATIC VOID *mBreadcrumb = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
@@ -32,7 +31,7 @@
 
  GLOBAL_REMOVE_IF_UNREFERENCED CHAR16  *mResetTypeStr[] = {
    L"Cold", L"Warm", L"Shutdown", L"PlatformSpecific"
-@@ -185,6 +210,15 @@
+@@ -185,6 +209,15 @@
    // Hook the runtime service table
    //
    gRT->ResetSystem = RuntimeServiceResetSystem;
@@ -48,7 +47,7 @@
 
    //
    // Now install the Reset RT AP on a new handle
-@@ -233,6 +267,33 @@
+@@ -233,6 +266,26 @@
  {
    LIST_ENTRY          *Link;
    RESET_NOTIFY_ENTRY  *Entry;
@@ -64,13 +63,6 @@
 +    MemoryFence ();
 +    Record->Flags |= J250F_BREADCRUMB_RESET;
 +    MemoryFence ();
-+#if defined (J250F_ADB_RAM_EXECUTION)
-+    if (EfiAtRuntime () && (Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) &&
-+        (Record->WindowsKernelBase & 1U) && (ResetType == EfiResetCold || ResetType == EfiResetWarm)) {
-+      Record->DebugHold = 3;
-+      while (Record->DebugHold != 0) CpuPause ();
-+    }
-+#endif
 +  }
 +
 +  // The platform's DXE status-code and debug libraries require boot services.
@@ -84,16 +76,15 @@
    // Only do REPORT_STATUS_CODE() on first call to RuntimeServiceResetSystem()
 --- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
 +++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
-@@ -30,6 +30,8 @@
+@@ -30,6 +30,7 @@
  [Packages]
    MdePkg/MdePkg.dec
    MdeModulePkg/MdeModulePkg.dec
 +  QcomPkg/QcomPkg.dec
 
  [LibraryClasses]
-+  TimerLib
    HwResetSystemLib                              ## MS_CHANGE - Ensure that only special drivers get linked against
-@@ -44,4 +46,5 @@
+@@ -44,4 +45,5 @@
    MemoryAllocationLib
 
  [Guids]

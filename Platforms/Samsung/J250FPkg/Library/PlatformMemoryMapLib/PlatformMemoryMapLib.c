@@ -31,7 +31,7 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 
     /* RAM crash log (J250fRamLog.h): survives warm/watchdog reset, write-through. */
     {"RAM Log",           0xa7f00000, 0x000ff000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
-    {"Reset Breadcrumb", J250F_BREADCRUMB_BASE, SIZE_4KB, AddMem, SYS_MEM, SYS_MEM_CAP, RtData, UNCACHED_UNBUFFERED_XN},
+    {"Reset Breadcrumb", J250F_BREADCRUMB_BASE, SIZE_4KB, AddMem, SYS_MEM, SYS_MEM_CAP, RtData, WRITE_THROUGH_XN},
 
     /* Continuous Splash Hardware Framebuffer (Samsung J250F Rev00-Rev04, 540x960 32bpp) */
     {"Display Reserved",  0xa8000000, 0x00300000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},

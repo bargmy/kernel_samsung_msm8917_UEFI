@@ -37,9 +37,6 @@ enum j250f_view_status j250f_view_init(
     const uint8_t backup_header[J250F_VIEW_SECTOR_SIZE],
     const uint8_t backup_entries[J250F_VIEW_ENTRY_SECTORS * J250F_VIEW_SECTOR_SIZE]);
 
-enum j250f_view_status j250f_view_select_os(struct j250f_storage_view *view,
-    const uint8_t *entries, j250f_view_read_backend read_disk, void *ctx);
-
 enum j250f_view_status j250f_view_read(
     const struct j250f_storage_view *view, j250f_view_read_backend backend,
     void *context, uint64_t byte_offset, size_t byte_count, void *data);
