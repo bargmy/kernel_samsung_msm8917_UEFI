@@ -2,7 +2,7 @@ name: Build and release J250F images
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'wp8.1']
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -87,7 +87,7 @@ jobs:
   release:
     # PRs compile both configurations and upload build artifacts, but
     # must not create public releases before code is merged to main.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/wp8.1'
     needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:

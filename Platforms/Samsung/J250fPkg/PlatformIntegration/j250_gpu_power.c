@@ -11,6 +11,15 @@
 #define SMMU_VOTE (GCC+0x4500CU)
 #define GFX_CMD (GCC+0x59000U)
 #define GFX_CFG (GCC+0x59004U)
+/* MSM8917 both speed bins: GPLL0 / 2 at CX LOW and bus level 4
+ * (384 MHz). The acknowledged CX 384 and BIMC 400 MHz votes cover it. */
+#if defined(J250F_GPU_400) && J250F_GPU_400
+#define GFX_ROOT 0x103U
+#define GFX_HZ 400000000U
+#else
+#define GFX_ROOT 0x107U
+#define GFX_HZ 200000000U
+#endif
 #define GDSC (GCC+0x5901CU)
 #define GFX_BRANCH (GCC+0x59020U)
 #define AHB_BRANCH (GCC+0x59028U)
@@ -110,21 +119,21 @@ int j250_gpu_prepare_platform(const struct j250_power_ops *p,J250_GPU_HANDOFF *r
     r->RpmBimcGpuKHz=rate;r->Flags|=J250_GPU_FLAG_RPM;
     r->Stage=4;
     /* GPLL0 is the board's fixed800MHz shared PLL. Vote it on without
-       reprogramming its rate; use the documented200MHz mux/divider entry. */
+       reprogramming its rate; change only the GPU root divider. */
     /* A peripheral GPLL0 user clears APPS' sleep-permit bit; otherwise the
        shared PLL can disappear when the CPU enters power collapse. */
     if((rc=bits(p,PLL_SLEEP_VOTE,1U<<23,0))||
        (rc=bits(p,PLL_VOTE,0,1U))||
        (rc=wait_bits(p,GPLL0_MODE,1U<<30,1U<<30)))return fail(r,rc);
     r->Stage=5;
-    if((rc=bits(p,GFX_CFG,0x371FU,0x107U)))return fail(r,rc);
+    if((rc=bits(p,GFX_CFG,0x371FU,GFX_ROOT)))return fail(r,rc);
     v=rd(p,GFX_CMD);
     if(v==0xffffffffU)return fail(r,J250_POWER_READBACK);
     wr(p,GFX_CMD,v|3U);
     if((rc=wait_bits(p,GFX_CMD,1U,0))||
        (rc=wait_bits(p,GFX_CMD,1U<<31,0)))return fail(r,rc);
-    if((rd(p,GFX_CFG)&0x371FU)!=0x107U)return fail(r,J250_POWER_READBACK);
-    r->CoreClockHz=200000000U;r->Stage=6;
+    if((rd(p,GFX_CFG)&0x371FU)!=GFX_ROOT)return fail(r,J250_POWER_READBACK);
+    r->CoreClockHz=GFX_HZ;r->Stage=6;
     /* MSM8917 enables the root before GDSC, but the GPU and SMMU
        branches depend on the powered domain (KGSL rail -> clocks). */
     v=rd(p,GDSC);

@@ -65,13 +65,17 @@ int main(void)
     m.regs[slot(&m,0x0184500cU)].v=0x40000;
     m.regs[slot(&m,0x01859004U)].v=0x80000000U;
     assert(j250_gpu_prepare_platform(&p,&r)==0);tests++;
-    assert(r.Flags==0x1f&&r.Stage==12&&r.CoreClockHz==200000000U);
+    assert(r.Flags==0x1f&&r.Stage==12);
+#if defined(J250F_GPU_400) && J250F_GPU_400
+    assert(r.CoreClockHz==400000000U&&read32(&m,0x01859004U)==0x80000103U);
+#else
+    assert(r.CoreClockHz==200000000U&&read32(&m,0x01859004U)==0x80000107U);
+#endif
     assert(!r.Reserved[0]&&!r.Reserved[1]);
     assert(m.votes==4&&m.secure==1);
     assert((read32(&m,0x01845000U)&0x81)==0x81);
     assert(read32(&m,0x01845008U)==0x01000000U);
     assert((read32(&m,0x0184500cU)&0x4300e)==0x4300e);
-    assert(read32(&m,0x01859004U)==0x80000107U);
     for(i=0;i<m.nwrites;i++){
         uint32_t a=m.writes[i].a;
         assert((a>=0x01800000U&&a<0x01900000U)||(a>=0x01c00000U&&a<0x01c10000U));
