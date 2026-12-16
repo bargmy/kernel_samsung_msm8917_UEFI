@@ -102,6 +102,18 @@
 #define USB_MONITOR 0x314E4F4DU
 #define USB_ARMED 0x314D5241U
 #define USB_RELEASED 0x314E4655U
+#define USB_RETURNED 0x314B4342U /* BCK1: Windows has withdrawn UFN0 */
+#define USB_WATCH    (USB_OWNER + 4U)
+#define USB_WAITING  0x54494157U /* WAIT */
+#define USB_LIVE     0x4556494CU /* LIVE */
+#define USB_TIMEOUT  0x454D4954U /* TIME */
+
+/* A host-assigned address ends the startup watchdog permanently, including
+ * across idle, suspend and later disconnect. Never acknowledge Windows IRQs. */
+static uint32_t usb_watch_state(uint32_t elapsed, uint32_t hz, uint32_t addr) {
+  if (addr >> 25) return USB_LIVE;
+  return elapsed >= 60U * hz ? USB_TIMEOUT : USB_WAITING;
+}
 
 typedef struct {
   uint32_t Magic;      /* 0x00 */
@@ -744,6 +756,7 @@ static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
 void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t v;
   uint8_t usb_started = 0;
+  uint32_t released_at = 0, last_usb_sample = 0;
   uint32_t last_wdt_en = 0xFFFFFFFFU;
   uint32_t last_wdt_sts = 0xFFFFFFFFU;
   uint32_t last_kbug = 0xFFFFFFFFU;
@@ -768,6 +781,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint8_t btn_seq = 0;
   mmio_write(J250F_BUTTON_ADDRESS, 0U);
   mmio_write(USB_OWNER, USB_MONITOR);
+  mmio_write(USB_WATCH, 0);
+  mmio_write(USB_OWNER + 24U, 0);
   mmio_write(0xD8007008U, 0U);
   mmio_write(0xD800700CU, 0xFFFFFFFFU);
   mmio_write(0xD8007010U, 0U);
@@ -891,7 +906,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         reboot_recovery(spmi_ch, counter_hz);
       if (action == REQUEST_WINDOWS && mmio_read(USB_OWNER) == USB_ARMED) {
         /* Status stage is complete. Stop DMA before publishing ownership.
-         * No USB register access after release, including on bus reset. */
+         * After release only sample non-destructive registers until BCK1. */
         mmio_write(USB_BASE + USBINTR, 0);
         mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
         mmio_write(USB_BASE + EPFLUSH, 0xFFFFFFFFU);
@@ -900,12 +915,36 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         if (!n || (mmio_read(USB_BASE + USBCMD) & CMD_RUN)) {
           usb_init(mbox);
         } else {
+          mmio_write(USB_BASE + DEVICEADDR, 0);
+          released_at = last_usb_sample = lo;
+          mmio_write(USB_WATCH, USB_WAITING);
           usb_started = 2U;
           mbox->UsbHandoff = 0U;
           dsb_sy();
           mmio_write(USB_OWNER, USB_RELEASED);
           dsb_sy();
         }
+      } else if (usb_started == 2U && lo - last_usb_sample >= counter_hz / 100U) {
+        last_usb_sample = lo;
+        uint32_t addr = mmio_read(USB_BASE + DEVICEADDR);
+        uint32_t state = usb_watch_state(lo - released_at, counter_hz, addr);
+        if (state != USB_WAITING) {
+          mmio_write(USB_OWNER + 8U, mmio_read(USB_BASE + USBCMD));
+          mmio_write(USB_OWNER + 12U, mmio_read(USB_BASE + USBSTS));
+          mmio_write(USB_OWNER + 16U, mmio_read(USB_BASE + PORTSC));
+          mmio_write(USB_OWNER + 20U, addr);
+          dsb_sy();
+          mmio_write(USB_WATCH, state);
+          usb_started = state == USB_LIVE ? 3U : 4U;
+        }
+      } else if (usb_started == 4U && mmio_read(USB_OWNER) == USB_RETURNED) {
+        dsb_sy();
+        usb_init(mbox);
+        usb_started = 1U;
+        mbox->UsbHandoff = 1U;
+        mmio_write(USB_OWNER + 24U, mmio_read(USB_OWNER + 24U) + 1U);
+        dsb_sy();
+        mmio_write(USB_OWNER, USB_ARMED);
       }
       /* Spread a frame across USB polls. The GOP marker is published at
          ExitBootServices only for the Windows shadow-to-panel path. */

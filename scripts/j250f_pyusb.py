@@ -236,8 +236,9 @@ def main() -> None:
     re_p = sub.add_parser("run-efi")
     re_p.add_argument("efi", type=pathlib.Path)
 
-    handoff = sub.add_parser("usb-windows", help="release CPU1MON USB to WP8.1 until reboot")
+    handoff = sub.add_parser("usb-windows", help="release USB to WP8.1; paired recovery firmware/driver reclaim failed enumeration after 60s")
     handoff.add_argument("--check", action="store_true", help="only check Windows readiness")
+    sub.add_parser("usb-return", help="show CPU1MON USB recovery count and last startup-watchdog snapshot")
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
     sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
     sub.add_parser("cpu1-sdcc-trace", help="dump passive SDCC handoff register changes")
@@ -337,7 +338,10 @@ def main() -> None:
             print("Windows USB handoff armed. CPU1MON still connected.")
         else:
             ctrl_out(dev, REQ_USB_WINDOWS, value=0x5750)
-            print("Handoff requested. Check Windows Phone enumeration on the PC. Reboot to restore CPU1MON.")
+            print("Handoff requested. If Windows gets no USB address in 60s, recovery builds request CPU1MON back. Reboot restores CPU1MON.")
+    elif a.action == "usb-return":
+        owner, watch, cmd, sts, port, addr, count = struct.unpack("<4s4s5I", mem_read(dev, 0xD8053100, 28))
+        print(f"owner={owner!r} watch={watch!r} returns={count} cmd={cmd:#x} sts={sts:#x} port={port:#x} addr={addr >> 25}")
     elif a.action == "cpu1-status":
         pkt = ctrl_in(dev, REQ_CPU1_STATUS, 120)
         mb = struct.unpack("<16I", pkt[:64])

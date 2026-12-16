@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Loaded only on the device-cable path. KEYS is the ACPI mailbox consumer.
-DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 2)
+DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 3)
 {
     External (\_SB.KEYS, DeviceObj)
     Scope (\_SB)
@@ -33,6 +33,14 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 2)
         {
             Store (One, \_SB.UFN0.OWND)
             Notify (\_SB, Zero) // Bus Check: enumerate newly present controller
+            Return (0x31464E55)
+        }
+        // Remove the failed devnode before letting CPU1 drive the bus again.
+        // Notification is asynchronous; J250Keys also checks driver rundown.
+        Method (UOFF, 0, Serialized)
+        {
+            Store (Zero, \_SB.UFN0.OWND)
+            Notify (\_SB, Zero)
             Return (0x31464E55)
         }
     }
