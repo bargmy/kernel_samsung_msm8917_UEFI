@@ -40,6 +40,7 @@
 #include <Library/IoLib.h>
 #include <Library/UefiLib.h>
 #include "J250fUsbHostAml.h"
+#include "J250fUsbFunctionAml.h"
 
 #define J250F_CPU1_USB_HANDOFF 0xD8001024U
 
@@ -578,6 +579,8 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
       Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
       DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install (DEVT1=0x%02x): %r\n", DevT1, Status));
     } else {
+      Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbFunctionSsdt, sizeof(mUsbFunctionSsdt), &Key);
+      DEBUG((DEBUG_WARN, "[ACPI] Dormant USB function SSDT: %r\n", Status));
       *(volatile UINT32 *)(UINTN)J250F_CPU1_USB_HANDOFF = 1U;
       WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_CPU1_USB_HANDOFF, sizeof(UINT32));
       DEBUG((DEBUG_WARN, "[ACPI] PyUSB handoff enabled (DEVT1=0x%02x)\n", DevT1));

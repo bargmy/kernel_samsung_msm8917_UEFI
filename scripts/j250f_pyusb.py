@@ -31,6 +31,7 @@ REQ_JOB_STATUS = 0x8B
 REQ_CPU1_STATUS = 0x90
 REQ_CPU1_WDT = 0x91
 REQ_REBOOT_RECOVERY = 0x92
+REQ_USB_WINDOWS = 0x93
 
 JOB_STATES = {0: "IDLE", 1: "QUEUED", 2: "RUNNING", 3: "DONE"}
 JOB_TYPES = {0: "NONE", 1: "CMD", 2: "EFI"}
@@ -235,6 +236,8 @@ def main() -> None:
     re_p = sub.add_parser("run-efi")
     re_p.add_argument("efi", type=pathlib.Path)
 
+    handoff = sub.add_parser("usb-windows", help="release CPU1MON USB to WP8.1 until reboot")
+    handoff.add_argument("--check", action="store_true", help="only check Windows readiness")
     sub.add_parser("cpu1-status", help="read CPU1 monitor mailbox and crash record")
     sub.add_parser("cpu1-log", help="dump live CPU1 event log from 0xD8002000")
     sub.add_parser("cpu1-sdcc-trace", help="dump passive SDCC handoff register changes")
@@ -327,6 +330,14 @@ def main() -> None:
             if not version:
                 raise SystemExit(f"{a.serial} is in recovery, but did not report a TWRP version.")
             print(f"TWRP {version} connected on {a.serial}.")
+    elif a.action == "usb-windows":
+        if mem_read(dev, 0xD8053100, 4) != b"ARM1":
+            raise SystemExit("Windows USB handoff is not armed. Check firmware and J250Keys; USB retained.")
+        if a.check:
+            print("Windows USB handoff armed. CPU1MON still connected.")
+        else:
+            ctrl_out(dev, REQ_USB_WINDOWS, value=0x5750)
+            print("Handoff requested. Check Windows Phone enumeration on the PC. Reboot to restore CPU1MON.")
     elif a.action == "cpu1-status":
         pkt = ctrl_in(dev, REQ_CPU1_STATUS, 120)
         mb = struct.unpack("<16I", pkt[:64])

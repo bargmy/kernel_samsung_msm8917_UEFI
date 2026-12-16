@@ -96,6 +96,12 @@
 #define REQ_CPU1_STATUS 0x90U
 #define REQ_CPU1_WDT    0x91U
 #define REQ_REBOOT_RECOVERY 0x92U
+#define REQ_USB_WINDOWS 0x93U
+/* Reserved navigation mailbox +0x100, separate from key event counters. */
+#define USB_OWNER 0xD8053100U
+#define USB_MONITOR 0x314E4F4DU
+#define USB_ARMED 0x314D5241U
+#define USB_RELEASED 0x314E4655U
 
 typedef struct {
   uint32_t Magic;      /* 0x00 */
@@ -306,7 +312,8 @@ static const uint8_t kMsCompat[] = {
 static uint32_t g_cur_addr = 0;
 static uint8_t g_rx_pending = 0;
 static uint8_t g_need_status_out = 0;
-static uint8_t g_recovery_pending;
+enum { REQUEST_RECOVERY = 1, REQUEST_WINDOWS = 2 };
+static uint8_t g_action_pending;
 static USB_SETUP g_rx_setup;
 
 static void usb_prime(uint32_t ep_bit, volatile USB_TD *td, uint32_t len, uint32_t buf) {
@@ -364,7 +371,7 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
 
   g_rx_pending = 0;
   g_need_status_out = 0;
-  g_recovery_pending = 0;
+  g_action_pending = 0;
   mbox->UsbResets++;
   log_event(0x52425355U /* "USBR" */, mbox->UsbResets, mmio_read(USB_BASE + USBSTS), mmio_read(USB_BASE + PORTSC), 0U);
 }
@@ -504,6 +511,15 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
     dsb_sy();
     usb_send_ep0(0, 0, 0);
     return;
+  case REQ_USB_WINDOWS:
+    if (s->Type != 0x40U || s->Value != 0x5750U || s->Index || s->Length ||
+        mmio_read(USB_OWNER) != USB_ARMED) {
+      usb_stall_ep0();
+      return;
+    }
+    g_action_pending = REQUEST_WINDOWS;
+    usb_send_ep0(0, 0, 0);
+    return;
   case REQ_REBOOT_RECOVERY:
     if (s->Type != 0x40U || s->Value != 0U || s->Index != 0U ||
         s->Length != 0U || (mbox->KernelBase == 0U &&
@@ -511,7 +527,7 @@ static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
       usb_stall_ep0();
       return;
     }
-    g_recovery_pending = 1U;
+    g_action_pending = REQUEST_RECOVERY;
     usb_send_ep0(0, 0, 0);
     return;
   default:
@@ -566,18 +582,19 @@ static int usb_poll(volatile CPU1_MAILBOX *mbox) {
       g_need_status_out = 0;
       usb_prime(RX0, td_out, 0, DMA_BUF_BASE);
     }
-    if ((comp & TX0) && g_recovery_pending) {
-      g_recovery_pending = 0;
+    if ((comp & TX0) && g_action_pending) {
+      int action = g_action_pending;
+      g_action_pending = 0;
       /* dTD status bits [7:0] are clear after a successful status stage. */
       if ((td_in->Info & 0xFFU) == 0U)
-        return 1;
+        return action;
     }
   }
 
   setup_stat = mmio_read(USB_BASE + SETUPSTAT);
   if (setup_stat & 1U) {
     USB_SETUP s;
-    g_recovery_pending = 0;
+    g_action_pending = 0;
     uint32_t retries = 1024;
     do {
       if (!--retries) return 0;
@@ -750,6 +767,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint8_t btn_prev = 0;
   uint8_t btn_seq = 0;
   mmio_write(J250F_BUTTON_ADDRESS, 0U);
+  mmio_write(USB_OWNER, USB_MONITOR);
   mmio_write(0xD8007008U, 0U);
   mmio_write(0xD800700CU, 0xFFFFFFFFU);
   mmio_write(0xD8007010U, 0U);
@@ -868,8 +886,27 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         for (volatile uint32_t d = 0x10000U; d > 0U; d--) {}
       }
     } else {
-      if (usb_poll(mbox))
+      int action = usb_started == 1U ? usb_poll(mbox) : 0;
+      if (action == REQUEST_RECOVERY)
         reboot_recovery(spmi_ch, counter_hz);
+      if (action == REQUEST_WINDOWS && mmio_read(USB_OWNER) == USB_ARMED) {
+        /* Status stage is complete. Stop DMA before publishing ownership.
+         * No USB register access after release, including on bus reset. */
+        mmio_write(USB_BASE + USBINTR, 0);
+        mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
+        mmio_write(USB_BASE + EPFLUSH, 0xFFFFFFFFU);
+        uint32_t n = 200000U;
+        while (mmio_read(USB_BASE + EPFLUSH) && --n) {}
+        if (!n || (mmio_read(USB_BASE + USBCMD) & CMD_RUN)) {
+          usb_init(mbox);
+        } else {
+          usb_started = 2U;
+          mbox->UsbHandoff = 0U;
+          dsb_sy();
+          mmio_write(USB_OWNER, USB_RELEASED);
+          dsb_sy();
+        }
+      }
       /* Spread a frame across USB polls. The GOP marker is published at
          ExitBootServices only for the Windows shadow-to-panel path. */
       if (J250DisplayMonitorMayDraw((const volatile void *)(uintptr_t)J250_DISPLAY_HANDOFF_ADDRESS) &&
