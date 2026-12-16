@@ -49,6 +49,31 @@
 #define J250F_GPIO_IN_OUT(p) (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U + 4U)
 #define J250F_USB_BASE       0x078DB000U
 
+/* LK can leave the USB branches gated. CBCR bit 31 is CLK_OFF; a branch
+ * enable request alone is not permission to access the peripheral. */
+STATIC BOOLEAN
+UsbClocksReady (VOID)
+{
+  CONST UINTN Branch[] = { 0x01841008U, 0x01841004U };
+  if ((MmioRead32 (0x01841000U) & BIT0) != 0) {
+    return FALSE;
+  }
+  for (UINTN I = 0; I < ARRAY_SIZE (Branch); ++I) {
+    UINTN Retry;
+    MmioOr32 (Branch[I], BIT0);
+    for (Retry = 0; Retry < 2000; ++Retry) {
+      if ((MmioRead32 (Branch[I]) & (BIT31 | BIT0)) == BIT0) {
+        break;
+      }
+      MicroSecondDelay (10);
+    }
+    if (Retry == 2000) {
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
 STATIC VOID
 GpioI2cSetLine (
   IN UINT32   Pin,
@@ -573,8 +598,10 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
   {
     UINT8 DevT1 = 0;
-    GpioI2cReadReg (16, 17, 0x25, 0x0A, &DevT1);
-    if ((DevT1 & 0x80U) != 0U) {
+    BOOLEAN Detected = GpioI2cReadReg (16, 17, 0x25, 0x0A, &DevT1);
+    if (!UsbClocksReady ()) {
+      DEBUG((DEBUG_WARN, "[ACPI] USB clocks unavailable; continuing boot without USB\n"));
+    } else if (Detected && (DevT1 & 0x80U) != 0U) {
       J250fEnableUsbHostHardware();
       Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
       DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install (DEVT1=0x%02x): %r\n", DevT1, Status));

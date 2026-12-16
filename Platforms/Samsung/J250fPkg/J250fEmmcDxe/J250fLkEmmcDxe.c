@@ -402,12 +402,12 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
     (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY,
                              UsbExitBootServicesCallback, NULL,
                              &gEfiEventExitBootServicesGuid, &mUsbEbsEvent);
-    Len=AsciiSPrint(Text,sizeof(Text),"J250F PyUSB: owned by CPU1MON\r\n");
+    /* USBMODE is on the USB bus. Even a diagnostic read can fault before
+       the AHB clock is running. Only inspect the always-on GCC here. */
+    Len=AsciiSPrint(Text,sizeof(Text),"J250F CPU1MON: USB pending, GCC CORE=%08x AHB=%08x\r\n",
+      MmioRead32(0x01841004u),MmioRead32(0x01841008u));
     SerialPortWrite((UINT8*)Text,Len);
     J250fRamLogWrite(Text,Len);
-    Len=AsciiSPrint(Text,sizeof(Text),"USB GCC CORE=%08x AHB=%08x USBMODE=%08x\r\n",
-      MmioRead32(0x01841004u),MmioRead32(0x01841008u),MmioRead32(0x078DB1A8u));
-    SerialPortWrite((UINT8*)Text,Len);
   }
   Status=InstallDisk();
   if (!EFI_ERROR(Status) && mPublished) {

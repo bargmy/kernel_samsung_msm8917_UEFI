@@ -362,17 +362,17 @@ static void usb_stall_ep0(void) {
   mmio_write(USB_BASE + EPCTRL0, v | (1U << 16) | 1U);
 }
 
-static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
+static int usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
   volatile USB_QH *qh = (volatile USB_QH *)DMA_QH_BASE;
 
   mmio_write(USB_BASE + DEVICEADDR, 0);
   mmio_write(USB_BASE + SETUPSTAT, mmio_read(USB_BASE + SETUPSTAT));
   mmio_write(USB_BASE + EPCOMPLETE, mmio_read(USB_BASE + EPCOMPLETE));
   for (uint32_t n=0; mmio_read(USB_BASE + EPPRIME) != 0; ++n)
-    if (n >= 100000U) return;
+    if (n >= 100000U) return 0;
   mmio_write(USB_BASE + EPFLUSH, 0xFFFFFFFFU);
   for (uint32_t n=0; mmio_read(USB_BASE + EPFLUSH) != 0; ++n)
-    if (n >= 100000U) return;
+    if (n >= 100000U) return 0;
 
   zero_mem(qh, 2U * sizeof(USB_QH));
   qh[0].Config = (64U << 16) | QH_IOS | QH_ZLT;
@@ -386,36 +386,44 @@ static void usb_reset_bus(volatile CPU1_MAILBOX *mbox) {
   g_action_pending = 0;
   mbox->UsbResets++;
   log_event(0x52425355U /* "USBR" */, mbox->UsbResets, mmio_read(USB_BASE + USBSTS), mmio_read(USB_BASE + PORTSC), 0U);
+  return 1;
 }
 
-static void ulpi_write(uint8_t reg, uint8_t val) {
+static int ulpi_write(uint8_t reg, uint8_t val) {
   uint32_t t;
   mmio_write(USB_BASE + ULPI, (1U << 30) | (1U << 29) | ((uint32_t)reg << 16) | val);
   for (t = 0; t < 200000U && (mmio_read(USB_BASE + ULPI) & (1U << 30)); t++) {}
+  return t < 200000U;
 }
 
-static void usb_init(volatile CPU1_MAILBOX *mbox) {
+static int usb_init(volatile CPU1_MAILBOX *mbox) {
   uint32_t t;
   mbox->UsbState = 1;
-
+  if ((mmio_read(0x01841004U) | mmio_read(0x01841008U)) & (1U << 31))
+    return 0;
+  mmio_write(USB_BASE + USBINTR, 0);
+  mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
+  dsb_sy();
   mmio_write(USB_BASE + USBCMD, CMD_ITC | CMD_RESET);
   for (t = 0; t < 200000U && (mmio_read(USB_BASE + USBCMD) & CMD_RESET); t++) {}
+  if (t == 200000U) { mbox->UsbState = 3; return 0; }
 
   mmio_write(USB_BASE + PORTSC, 0x80000000U);
-  ulpi_write(0x97U, 0x03U);
+  if (!ulpi_write(0x97U, 0x03U)) { mbox->UsbState = 4; return 0; }
   mmio_write(USB_BASE + GENCONFIG2, mmio_read(USB_BASE + GENCONFIG2) | (1U << 7));
   mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_SESSVALID);
   mmio_write(USB_BASE + 0x090U, 0U);
   mmio_write(USB_BASE + 0x098U, 8U);
   mmio_write(USB_BASE + USBMODE, 2U);
 
-  usb_reset_bus(mbox);
+  if (!usb_reset_bus(mbox)) { mbox->UsbState = 5; return 0; }
   mmio_write(USB_BASE + ENDPOINTLIST, DMA_QH_BASE);
   mmio_write(USB_BASE + USBSTS, 0xFFFFFFFFU);
   mmio_write(USB_BASE + USBINTR, 0U);
   mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) | CMD_ITC | CMD_RUN);
   mbox->UsbState = 2;
   log_event(0x49425355U /* "USBI" */, mmio_read(USB_BASE + USBMODE), mmio_read(USB_BASE + PORTSC), mmio_read(USB_BASE + USBSTS), 0U);
+  return 1;
 }
 
 static void handle_setup(volatile CPU1_MAILBOX *mbox, const USB_SETUP *s) {
@@ -756,6 +764,7 @@ static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
 void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t v;
   uint8_t usb_started = 0;
+  uint32_t usb_attempts = 0, usb_attempt_tick = 0;
   uint32_t released_at = 0, last_usb_sample = 0;
   uint32_t last_wdt_en = 0xFFFFFFFFU;
   uint32_t last_wdt_sts = 0xFFFFFFFFU;
@@ -894,9 +903,12 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
     dsb_sy();
 
     if (!usb_started) {
-      if (mbox->UsbHandoff != 0U) {
-        usb_init(mbox);
-        usb_started = 1U;
+      if (mbox->UsbHandoff != 0U && usb_attempts < 3U &&
+          (!usb_attempts || lo - usb_attempt_tick >= counter_hz)) {
+        usb_attempt_tick = lo;
+        ++usb_attempts;
+        usb_started = usb_init(mbox);
+        if (usb_started) usb_attempts = 0;
       } else if (mmio_read(J250F_SDCC_POWER_ARM) != 1U) {
         for (volatile uint32_t d = 0x10000U; d > 0U; d--) {}
       }
@@ -913,7 +925,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         uint32_t n = 200000U;
         while (mmio_read(USB_BASE + EPFLUSH) && --n) {}
         if (!n || (mmio_read(USB_BASE + USBCMD) & CMD_RUN)) {
-          usb_init(mbox);
+          usb_started = usb_init(mbox);
         } else {
           mmio_write(USB_BASE + DEVICEADDR, 0);
           released_at = last_usb_sample = lo;
@@ -939,8 +951,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         }
       } else if (usb_started == 4U && mmio_read(USB_OWNER) == USB_RETURNED) {
         dsb_sy();
-        usb_init(mbox);
-        usb_started = 1U;
+        usb_started = usb_init(mbox);
         mbox->UsbHandoff = 1U;
         mmio_write(USB_OWNER + 24U, mmio_read(USB_OWNER + 24U) + 1U);
         dsb_sy();
