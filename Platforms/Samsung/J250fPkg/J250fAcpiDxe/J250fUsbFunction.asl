@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Loaded only on the device-cable path. KEYS is the ACPI mailbox consumer.
-DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 1)
+DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 2)
 {
     External (\_SB.KEYS, DeviceObj)
     Scope (\_SB)
@@ -10,6 +10,9 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 1)
             Name (_HID, "QCOM01C0")
             Name (_UID, Zero)
             Name (_CCA, Zero)
+            // UsbFnClx requests IdleCanWakeFromS0 in D3. Describe D3hot
+            // wake on the controller IRQ, not wake with power removed.
+            Name (_S0W, 0x03)
             Name (OWND, Zero)
             Method (_STA, 0, Serialized)
             {
@@ -19,7 +22,7 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J250UFN", 1)
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x078DB000, 0x1000)
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 166 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake) { 166 }
             })
         }
     }
