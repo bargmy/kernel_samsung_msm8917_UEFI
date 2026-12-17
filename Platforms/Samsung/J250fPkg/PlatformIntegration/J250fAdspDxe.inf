@@ -18,6 +18,8 @@
 [LibraryClasses]
   PrintLib
   ArmSmcLib
+  BaseLib
+  BaseMemoryLib
   CacheMaintenanceLib
   DebugLib
   IoLib

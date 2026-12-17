@@ -4,6 +4,8 @@
 #include <J250fRamLog.h>
 #include <Library/PrintLib.h>
 #include <Library/ArmSmcLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
@@ -28,6 +30,28 @@
 #define GCC_APCS_CLOCK_VOTE   0x01845004U
 #define GCC_CRYPTO_VOTES       (BIT0 | BIT1 | BIT2)
 #define GCC_CRYPTO_80MHZ_CFG   0x109U
+
+// Only suppress a retry when the immediately preceding boot ended inside
+// PAS_INIT_IMAGE. The skipped boot never writes this marker, so the next
+// normal reboot can try audio again. No persistent storage is touched.
+STATIC CONST CHAR8 mInitPending[] = "[ADSP] PAS init pending\r\n";
+
+STATIC BOOLEAN
+InitInterrupted (VOID)
+{
+  CONST volatile UINT32 *Current = (VOID *)(UINTN)J250F_RAMLOG_BASE;
+  CONST volatile UINT32 *Previous = (VOID *)(UINTN)(J250F_RAMLOG_BASE + J250F_RAMLOG_HALF);
+  UINT32 Head = Previous[1];
+  UINTN Length = sizeof (mInitPending) - 1;
+  if (Current[0] != J250F_RAMLOG_MAGIC || Previous[0] != J250F_RAMLOG_MAGIC ||
+      Previous[2] + 1U != Current[2] || Head < Length ||
+      Head > J250F_RAMLOG_HALF - SIZE_4KB - J250F_RAMLOG_HDR)
+    return FALSE;
+  CONST volatile CHAR8 *Tail = (CONST volatile CHAR8 *)Previous + J250F_RAMLOG_HDR + Head - Length;
+  for (UINTN I = 0; I < Length; ++I)
+    if (Tail[I] != mInitPending[I]) return FALSE;
+  return TRUE;
+}
 
 typedef struct {
   UINT32 Magic;
@@ -135,6 +159,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     goto Done;
   }
   SetStage (10);
+  ZeroMem ((VOID *)(UINTN)Metadata, EFI_PAGES_TO_SIZE (Pages));
   Status = ReadExact (File, (VOID *)(UINTN)Metadata, Header.MetadataSize);
   if (EFI_ERROR (Status)) {
     goto Done;
@@ -150,7 +175,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_WARN, "J250F Cajon analog supply vote failed: %r\n", Status));
   }
-  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, EFI_PAGES_TO_SIZE (Pages));
   // Warm reboots can leave an inherited DSP session. As for WCNSS, require
   // a successful PAS shutdown before initializing a new image or writing RAM.
   SetStage (13);
@@ -169,6 +194,8 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     goto Done;
   }
   SetStage (4);
+  J250fRamLogWrite (mInitPending, sizeof (mInitPending) - 1);
+  MemoryFence ();
   ReturnCode = ScmCall (SCM_PAS_INIT_IMAGE, 0x82, ADSP_PAS_ID, (UINT32)Metadata, 0, &Result);
   CHAR8 Line[80];
   UINTN N = AsciiSPrint (Line, sizeof (Line), "[ADSP] init returned %08x/%08x\r\n", ReturnCode, Result);
@@ -218,6 +245,13 @@ StartAdsp (EFI_EVENT Event, VOID *Context)
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
 
   gBS->CloseEvent (Event);
+  if (InitInterrupted ()) {
+    Diagnostic[4] = (UINT32)EFI_ABORTED;
+    SetStage (16);
+    J250fRamLogWrite ("[ADSP] previous init interrupted; skipped\r\n",
+                      sizeof ("[ADSP] previous init interrupted; skipped\r\n") - 1);
+    return;
+  }
   SetStage (1);
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
