@@ -19,6 +19,7 @@
 #define SCM_PAS_INIT_IMAGE     0x02000201U
 #define SCM_PAS_MEM_SETUP      0x02000202U
 #define SCM_PAS_AUTH_RESET     0x02000205U
+#define SCM_PAS_SHUTDOWN       0x02000206U
 #define ADSP_DIAGNOSTICS       0xD8007100U
 #define GCC_CRYPTO_CFG         0x01816008U
 #define GCC_CRYPTO_CBCR        0x0181601CU
@@ -150,8 +151,28 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
     DEBUG ((DEBUG_WARN, "J250F Cajon analog supply vote failed: %r\n", Status));
   }
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Metadata, Header.MetadataSize);
+  // Warm reboots can leave an inherited DSP session. As for WCNSS, require
+  // a successful PAS shutdown before initializing a new image or writing RAM.
+  SetStage (13);
+  ReturnCode = ScmCall (SCM_CALL_AVAILABLE, 1, SCM_PAS_SHUTDOWN, 0, 0, &Result);
+  if (ReturnCode != 0 || Result != 1) {
+    Status = EFI_UNSUPPORTED;
+    goto Done;
+  }
+  SetStage (14);
+  ReturnCode = ScmCall (SCM_PAS_SHUTDOWN, 1, ADSP_PAS_ID, 0, 0, &Result);
+  Diagnostic[2] = ReturnCode;
+  Diagnostic[3] = Result;
+  if (ReturnCode != 0 || Result != 0) {
+    SetStage (15);
+    Status = EFI_DEVICE_ERROR;
+    goto Done;
+  }
   SetStage (4);
   ReturnCode = ScmCall (SCM_PAS_INIT_IMAGE, 0x82, ADSP_PAS_ID, (UINT32)Metadata, 0, &Result);
+  CHAR8 Line[80];
+  UINTN N = AsciiSPrint (Line, sizeof (Line), "[ADSP] init returned %08x/%08x\r\n", ReturnCode, Result);
+  J250fRamLogWrite (Line, N);
   Diagnostic[2] = ReturnCode;
   Diagnostic[3] = Result;
   if (ReturnCode != 0 || Result != 0) {
