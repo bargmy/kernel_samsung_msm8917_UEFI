@@ -957,6 +957,18 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
         }
       } else if (usb_started == 4U && mmio_read(USB_OWNER) == USB_RETURNED) {
         dsb_sy();
+        /* UOFF may leave RUN asserted on a failed enumeration. Once
+         * Windows has granted ownership, give the hub a real detach
+         * interval before presenting the monitor's different descriptors. */
+        if (!((mmio_read(0x01841004U) | mmio_read(0x01841008U)) & (1U << 31))) {
+          mmio_write(USB_BASE + USBINTR, 0);
+          mmio_write(USB_BASE + USBCMD, mmio_read(USB_BASE + USBCMD) & ~CMD_RUN);
+          dsb_sy();
+        }
+        last_usb_sample = lo;
+        usb_started = 5U;
+      } else if (usb_started == 5U && lo - last_usb_sample >= counter_hz / 4U &&
+                 mmio_read(USB_OWNER) == USB_RETURNED) {
         usb_started = usb_init(mbox);
         mbox->UsbHandoff = 1U;
         mmio_write(USB_OWNER + 24U, mmio_read(USB_OWNER + 24U) + 1U);
