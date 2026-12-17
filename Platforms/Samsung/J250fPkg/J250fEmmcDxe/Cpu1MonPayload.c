@@ -945,6 +945,12 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
           mmio_write(USB_OWNER + 12U, mmio_read(USB_BASE + USBSTS));
           mmio_write(USB_OWNER + 16U, mmio_read(USB_BASE + PORTSC));
           mmio_write(USB_OWNER + 20U, addr);
+          /* Read-only attach diagnostics, captured before UOFF or reinit. */
+          mmio_write(USB_OWNER + 28U, mmio_read(USB_BASE + 0x1A4U));
+          mmio_write(USB_OWNER + 32U, mmio_read(USB_BASE + GENCONFIG2));
+          mmio_write(USB_OWNER + 36U, mmio_read(USB_BASE + USBINTR));
+          mmio_write(USB_OWNER + 40U, mmio_read(USB_BASE + USBMODE));
+          mmio_write(USB_OWNER + 44U, mmio_read(USB_BASE + ENDPOINTLIST));
           dsb_sy();
           mmio_write(USB_WATCH, state);
           usb_started = state == USB_LIVE ? 3U : 4U;

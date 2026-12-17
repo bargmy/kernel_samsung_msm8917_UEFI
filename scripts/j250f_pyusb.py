@@ -342,6 +342,9 @@ def main() -> None:
     elif a.action == "usb-return":
         owner, watch, cmd, sts, port, addr, count = struct.unpack("<4s4s5I", mem_read(dev, 0xD8053100, 28))
         print(f"owner={owner!r} watch={watch!r} returns={count} cmd={cmd:#x} sts={sts:#x} port={port:#x} addr={addr >> 25}")
+        if watch == b'TIME' and count:
+            otg, cfg, intr, mode, ep = struct.unpack('<5I', mem_read(dev, 0xD805311C, 20))
+            print(f"DEBUG 267+ otg={otg:#x} bsv={(otg>>11)&1} cfg2={cfg:#x} intr={intr:#x} mode={mode:#x} ep={ep:#x}")
     elif a.action == "cpu1-status":
         pkt = ctrl_in(dev, REQ_CPU1_STATUS, 120)
         mb = struct.unpack("<16I", pkt[:64])
