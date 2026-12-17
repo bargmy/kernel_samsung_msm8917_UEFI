@@ -34,6 +34,8 @@ STATIC EFI_TEXT_STRING mOutStr;
 STATIC EFI_OPEN_PROTOCOL mOpenProto;
 STATIC EFI_LOCATE_HANDLE_BUFFER mLocBuf;
 STATIC EFI_LOCATE_DEVICE_PATH mLocatePath;
+STATIC EFI_CONNECT_CONTROLLER mConnect;
+STATIC UINT32 mConnectCalls;
 STATIC UINT32 mMemMapCalls;
 STATIC UINT32 mLocateCalls;
 STATIC UINT32 mHandleCalls;
@@ -486,6 +488,22 @@ STATIC EFI_STATUS EFIAPI TraceLocBuf(
   return Status;
 }
 
+STATIC EFI_STATUS EFIAPI TraceConnect(
+  EFI_HANDLE Controller, EFI_HANDLE *Drivers, EFI_DEVICE_PATH_PROTOCOL *Path,
+  BOOLEAN Recursive) {
+  if (!mInstalled || mReadySeen || mConnectCalls >= 64)
+    return mConnect(Controller, Drivers, Path, Recursive);
+  UINT32 Id = ++mConnectCalls;
+  CHAR8 Line[96];
+  UINTN N = AsciiSPrint(Line, sizeof(Line), "[BDS] connect #%u handle=%p recursive=%u\r\n",
+                        Id, Controller, Recursive);
+  J250fRamLogWrite(Line, N);
+  EFI_STATUS Status = mConnect(Controller, Drivers, Path, Recursive);
+  N = AsciiSPrint(Line, sizeof(Line), "[BDS] connect #%u returned %r\r\n", Id, Status);
+  J250fRamLogWrite(Line, N);
+  return Status;
+}
+
 STATIC EFI_STATUS EFIAPI TraceOutStr(
   IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN CHAR16 *String) {
   if (mInstalled && mReadySeen && mMemMapCalls >= 6 && !mLogging && mOutCalls < 4) {
@@ -673,6 +691,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   mOpenProto = gBS->OpenProtocol; mOpenCalls = 0;
   mLocBuf = gBS->LocateHandleBuffer; mLocBufCalls = 0;
   mLocatePath = gBS->LocateDevicePath; mLocatePathCalls = 0;
+  mConnect = gBS->ConnectController; mConnectCalls = 0;
   if (gST->ConOut != NULL && gST->ConOut->OutputString != NULL) {
     mOutStr = gST->ConOut->OutputString; mOutCalls = 0;
     gST->ConOut->OutputString = TraceOutStr;
@@ -693,6 +712,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
   gBS->OpenProtocol = TraceOpenProto;
   gBS->LocateHandleBuffer = TraceLocBuf;
   gBS->LocateDevicePath = TraceLocatePath;
+  gBS->ConnectController = TraceConnect;
   Status = Crc(&gBS->Hdr);
   if (!EFI_ERROR(Status)) Status = Crc(&gRT->Hdr);
   if (EFI_ERROR(Status)) {
@@ -711,6 +731,7 @@ EFI_STATUS EFIAPI J250fHandoffTraceInstall(VOID) {
     gBS->OpenProtocol = mOpenProto;
     gBS->LocateHandleBuffer = mLocBuf;
     gBS->LocateDevicePath = mLocatePath;
+    gBS->ConnectController = mConnect;
     gBS->Hdr.CRC32 = BsCrc; gRT->Hdr.CRC32 = RtCrc;
   } else {
     mInstalled = TRUE;
@@ -735,6 +756,7 @@ VOID EFIAPI J250fHandoffTraceStop(VOID) {
   if (gBS->ExitBootServices == TraceExit) { gBS->ExitBootServices = mExit; BsChanged = TRUE; }
   if (gBS->GetMemoryMap == TraceGetMemMap) { gBS->GetMemoryMap = mGetMemMap; BsChanged = TRUE; }
   if (gBS->LocateProtocol == TraceLocateProto) { gBS->LocateProtocol = mLocateProto; BsChanged = TRUE; }
+  if (gBS->ConnectController == TraceConnect) { gBS->ConnectController = mConnect; BsChanged = TRUE; }
   if (gBS->HandleProtocol == TraceHandleProto) { gBS->HandleProtocol = mHandleProto; BsChanged = TRUE; }
   if (gBS->WaitForEvent == TraceWaitEvent) { gBS->WaitForEvent = mWaitEvent; BsChanged = TRUE; }
   if (gBS->AllocatePages == TraceAllocPages) { gBS->AllocatePages = mAllocPages; BsChanged = TRUE; }

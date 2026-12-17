@@ -983,9 +983,11 @@ DeviceBootManagerBeforeConsole (
   } else {
     MsBootOptionsLibRegisterDefaultBootOptions ();
   }
+  WIN81_RAMLOG("[BDS] variables done, marker=%r\r\n", MarkerStatus);
   *PlatformConsoles = GetPlatformConsoleList ();
-
-  return GetPlatformPreferredConsole (DevicePath);
+  EFI_HANDLE Preferred = GetPlatformPreferredConsole (DevicePath);
+  WIN81_RAMLOG("[BDS] preferred console=%p\r\n", Preferred);
+  return Preferred;
 }
 
 /**
