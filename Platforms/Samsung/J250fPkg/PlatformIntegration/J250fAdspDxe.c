@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <Uefi.h>
 #include <Guid/EventGroup.h>
+#include <J250fRamLog.h>
+#include <Library/PrintLib.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
@@ -37,6 +39,9 @@ STATIC VOID
 SetStage (UINT32 Stage)
 {
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
+  CHAR8 Line[48];
+  UINTN N = AsciiSPrint (Line, sizeof (Line), "[ADSP] stage=%u\r\n", Stage);
+  J250fRamLogWrite (Line, N);
   Diagnostic[1] = Stage;
   WriteBackDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
 }
@@ -128,6 +133,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   if (EFI_ERROR (Status)) {
     goto Done;
   }
+  SetStage (10);
   Status = ReadExact (File, (VOID *)(UINTN)Metadata, Header.MetadataSize);
   if (EFI_ERROR (Status)) {
     goto Done;
@@ -135,6 +141,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   J250F_EMMC_POWER_PROTOCOL *Power;
   Status = gBS->LocateProtocol (&gJ250fEmmcPowerProtocolGuid, NULL, (VOID **)&Power);
   if (!EFI_ERROR (Status)) {
+    SetStage (11);
     Status = Power->EnableAudioRail (Power);
   }
   Diagnostic[5] = (UINT32)Status;
@@ -164,6 +171,7 @@ LoadAdsp (EFI_FILE_PROTOCOL *File)
   if (EFI_ERROR (Status)) {
     goto Done;
   }
+  SetStage (12);
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_BASE, ADSP_SIZE);
   SetStage (7);
   ReturnCode = ScmCall (SCM_PAS_AUTH_RESET, 1, ADSP_PAS_ID, 0, 0, &Result);
@@ -189,7 +197,7 @@ StartAdsp (EFI_EVENT Event, VOID *Context)
   volatile UINT32 *Diagnostic = (VOID *)(UINTN)ADSP_DIAGNOSTICS;
 
   gBS->CloseEvent (Event);
-  Diagnostic[1] = 1;
+  SetStage (1);
   WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)ADSP_DIAGNOSTICS, 5 * sizeof (UINT32));
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
                                    NULL, &Count, &Handles);

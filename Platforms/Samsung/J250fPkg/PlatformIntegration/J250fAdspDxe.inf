@@ -10,11 +10,13 @@
   J250fAdspDxe.c
 
 [Packages]
+  QcomPkg/QcomPkg.dec
   MdePkg/MdePkg.dec
   ArmPkg/ArmPkg.dec
   J250fPkg/J250fPkg.dec
 
 [LibraryClasses]
+  PrintLib
   ArmSmcLib
   CacheMaintenanceLib
   DebugLib

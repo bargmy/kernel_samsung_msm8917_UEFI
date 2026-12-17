@@ -278,6 +278,7 @@ STATIC VOID EFIAPI RunTrial(EFI_EVENT Event,VOID *Unused){
   EFI_PHYSICAL_ADDRESS Metadata=0xffffffffU;UINTN Pages=0,Base=0,Size=0,J;
   VOID *Data=NULL,*Nv=NULL,*MacCfg=NULL,*LiveMarker=NULL;UINT8 *Packet=NULL,Digest[32];UINTN NvSize=0,MacSize=0,LiveSize=0;
   UINT32 Saved=0,Version=0,Secure=0;EFI_STATUS S;int Rc=0;BOOLEAN Clocks=FALSE,NeedStop=FALSE,StopOk=TRUE,Live=FALSE;
+  J250fRamLogWrite("[WCNSS] enter\r\n",sizeof("[WCNSS] enter\r\n")-1);
   (VOID)Unused;gBS->CloseEvent(Event);
   if(!Reserved(REPORT_ADDR,4096U)){DEBUG((DEBUG_ERROR,"[WCNSS/0.03] report not reserved; untouched\n"));return;}
   mReport=(VOID *)(UINTN)REPORT_ADDR;
