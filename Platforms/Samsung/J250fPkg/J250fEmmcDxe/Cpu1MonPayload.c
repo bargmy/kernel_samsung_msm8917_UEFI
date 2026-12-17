@@ -326,6 +326,18 @@ static uint8_t g_rx_pending = 0;
 static uint8_t g_need_status_out = 0;
 enum { REQUEST_RECOVERY = 1, REQUEST_WINDOWS = 2 };
 static uint8_t g_action_pending;
+
+#define BOOT_FLAGS 0xA7FFF004U
+#define HOME_DEBUG (1U << 5) /* J250F_BREADCRUMB_USB_DEBUG */
+
+static int usb_should_release(int action, uint32_t automatic) {
+  if (mmio_read(USB_OWNER) != USB_ARMED || g_action_pending) return 0;
+  if (action == REQUEST_WINDOWS) return 1;
+  if (!automatic) return 0;
+  /* ChipIdea clears ADRA (bit 24) after SET_ADDRESS status completes. */
+  uint32_t addr = mmio_read(USB_BASE + DEVICEADDR);
+  return (addr >> 25) && !(addr & (1U << 24));
+}
 static USB_SETUP g_rx_setup;
 
 static void usb_prime(uint32_t ep_bit, volatile USB_TD *td, uint32_t len, uint32_t buf) {
@@ -763,6 +775,9 @@ static void buttons_poll(uint32_t spmi_ch, uint8_t *prev_mask, uint8_t *seq) {
 
 void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t v;
+  /* J250fRuntimeBreadcrumb: DXE latched Home in bit 5. Wait for a PC
+   * address so an unplugged boot cannot exhaust the Windows watchdog. */
+  uint32_t auto_usb = !(mmio_read(BOOT_FLAGS) & HOME_DEBUG);
   uint8_t usb_started = 0;
   uint32_t usb_attempts = 0, usb_attempt_tick = 0;
   uint32_t released_at = 0, last_usb_sample = 0;
@@ -916,7 +931,9 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       int action = usb_started == 1U ? usb_poll(mbox) : 0;
       if (action == REQUEST_RECOVERY)
         reboot_recovery(spmi_ch, counter_hz);
-      if (action == REQUEST_WINDOWS && mmio_read(USB_OWNER) == USB_ARMED) {
+      if (usb_started == 1U && !resetting && usb_should_release(action, auto_usb)) {
+        /* A failed attempt must stay in the monitor after watchdog recovery. */
+        auto_usb = 0;
         /* Status stage is complete. Stop DMA before publishing ownership.
          * After release only sample non-destructive registers until BCK1. */
         mmio_write(USB_BASE + USBINTR, 0);
@@ -932,6 +949,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
           mmio_write(USB_WATCH, USB_WAITING);
           usb_started = 2U;
           mbox->UsbHandoff = 0U;
+          dsb_sy();
+          /* A manual handoff also retires the USB-only reset breakpoint. */
+          if (action == REQUEST_WINDOWS)
+            mmio_write(BOOT_FLAGS, mmio_read(BOOT_FLAGS) & ~HOME_DEBUG);
           dsb_sy();
           mmio_write(USB_OWNER, USB_RELEASED);
           dsb_sy();

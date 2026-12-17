@@ -338,7 +338,7 @@ def main() -> None:
             print("Windows USB handoff armed. CPU1MON still connected.")
         else:
             ctrl_out(dev, REQ_USB_WINDOWS, value=0x5750)
-            print("Handoff requested. If Windows gets no USB address in 60s, recovery builds request CPU1MON back. Reboot restores CPU1MON.")
+            print("Handoff requested. If Windows gets no USB address in 60s, recovery builds request CPU1MON back. Hold Home at Project Mu startup to stay in CPU1MON.")
     elif a.action == "usb-return":
         owner, watch, cmd, sts, port, addr, count = struct.unpack("<4s4s5I", mem_read(dev, 0xD8053100, 28))
         print(f"owner={owner!r} watch={watch!r} returns={count} cmd={cmd:#x} sts={sts:#x} port={port:#x} addr={addr >> 25}")

@@ -375,7 +375,13 @@ EFI_STATUS EFIAPI J250fLkEmmcEntry(
       }
     }
     Record->DebugHold = 0;
-    Record->Flags = 0;
+    /* Latch active-low Home (TLMM GPIO 128) before starting CPU1. */
+    Record->Flags = (*(volatile UINT32 *)(UINTN)0x01080004U & 1U)
+                      ? 0 : J250F_BREADCRUMB_USB_DEBUG;
+    Len = AsciiSPrint(Text, sizeof(Text), "[USB] %a\r\n",
+                      (Record->Flags & J250F_BREADCRUMB_USB_DEBUG)
+                        ? "Home: CPU1MON debug" : "Automatic Windows handoff");
+    J250fRamLogWrite(Text, Len);
     Record->VirtualMapStage = J250fVirtualMapNotStarted;
     Record->RuntimeImageBase = 0;
     Record->Magic = J250F_BREADCRUMB_MAGIC;

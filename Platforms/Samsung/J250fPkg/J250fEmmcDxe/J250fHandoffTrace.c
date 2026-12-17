@@ -304,8 +304,9 @@ STATIC VOID EFIAPI TraceReset(EFI_RESET_TYPE Type, EFI_STATUS Status,
     HANDOFF_MESSAGE("[WP81 HANDOFF] ResetSystem REQUEST type=%u status=%r caller=%p dataBytes=%u\r\n",
                     (UINT32)Type, Status, Caller, (UINT32)Bytes);
 #if defined(J250F_ADB_RAM_EXECUTION)
-    if (Type == EfiResetCold || Type == EfiResetWarm) {
-      volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
+    volatile J250F_RUNTIME_BREADCRUMB *Record = (VOID *)(UINTN)J250F_BREADCRUMB_BASE;
+    if ((Record->Flags & J250F_BREADCRUMB_USB_DEBUG) &&
+        (Type == EfiResetCold || Type == EfiResetWarm)) {
       HANDOFF_MESSAGE("[WP81] CPU0 stopped before reset. USB resume required.\r\n");
       // Capture only return addresses within this loader image, never variable data.
       UINTN Sp;

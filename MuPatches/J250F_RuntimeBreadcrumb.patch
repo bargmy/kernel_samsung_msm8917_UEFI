@@ -65,7 +65,7 @@
 +    Record->Flags |= J250F_BREADCRUMB_RESET;
 +    MemoryFence ();
 +#if defined (J250F_ADB_RAM_EXECUTION)
-+    if (EfiAtRuntime () && (Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) &&
++    if (EfiAtRuntime () && (Record->Flags & J250F_BREADCRUMB_USB_DEBUG) && (Record->Flags & J250F_BREADCRUMB_WINDOWS_KERNEL) &&
 +        (Record->WindowsKernelBase & 1U) && (ResetType == EfiResetCold || ResetType == EfiResetWarm)) {
 +      Record->DebugHold = 3;
 +      while (Record->DebugHold != 0) CpuPause ();
