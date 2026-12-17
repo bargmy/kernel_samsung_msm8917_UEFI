@@ -521,7 +521,10 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 
   InitHeader(&mFadt.Header, SIGNATURE_32('F','A','C','P'), sizeof(mFadt), 5);
   mFadt.PreferredPmProfile = 8; /* Tablet/Slate */
-  mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) | EFI_ACPI_5_1_HW_REDUCED_ACPI;
+  /* LOW_POWER_S0_IDLE_CAPABLE: WP81 distinguishes connected standby
+     (shell lock transition) from monitor-only power changes. */
+  mFadt.Flags = (1U << 0) | (1U << 4) | (1U << 5) |
+                EFI_ACPI_5_1_HW_REDUCED_ACPI | (1U << 21);
   mFadt.ArmBootArch = 0;
   mFadt.MinorVersion = 0;
   Status = Acpi->InstallAcpiTable(Acpi, &mFadt, sizeof(mFadt), &Key);
