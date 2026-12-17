@@ -15,6 +15,7 @@
   J250fPark.S
 
 [Packages]
+  QcomPkg/QcomPkg.dec
   ArmPkg/ArmPkg.dec
   MdePkg/MdePkg.dec
 

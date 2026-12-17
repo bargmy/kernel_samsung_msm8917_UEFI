@@ -7,6 +7,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <PiDxe.h>
+#include <J250fRamLog.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/TimerLib.h>
@@ -506,6 +507,7 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   Status = gBS->LocateProtocol(&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&Acpi);
   if (EFI_ERROR(Status) || Acpi == NULL) return Status;
 
+  J250fRamLogWrite("[ACPI] parking\r\n", sizeof("[ACPI] parking\r\n") - 1);
   CpuCount = ParkSecondaries();
   /* Each CPU device is 29 bytes. Encode the scope length in two bytes
      even for fallback boots with only the primary CPU. */
@@ -615,5 +617,6 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
   }
 #endif
 
+  J250fRamLogWrite("[ACPI] done\r\n", sizeof("[ACPI] done\r\n") - 1);
   return EFI_SUCCESS;
 }

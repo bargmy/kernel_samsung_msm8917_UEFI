@@ -5,6 +5,8 @@
 #include <Uefi.h>
 #if defined(J250F_WCNSS_TRIAL) && J250F_WCNSS_TRIAL
 #include <Guid/EventGroup.h>
+#include <J250fRamLog.h>
+#include <Library/PrintLib.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/BaseCryptLib.h>
 #include <Library/BaseLib.h>
@@ -71,6 +73,9 @@ STATIC volatile UINT32 *mReport;
 STATIC VOID FlushReport(VOID){WriteBackInvalidateDataCacheRange((VOID *)(UINTN)REPORT_ADDR,REPORT_WORDS*sizeof(UINT32));}
 STATIC VOID Mark(VOID *Unused,uint32_t Stage,uint32_t Value){
   UINT32 N;
+  CHAR8 Line[64];
+  UINTN Length=AsciiSPrint(Line,sizeof(Line),"[WCNSS] stage=%u value=%08x\r\n",Stage,Value);
+  J250fRamLogWrite(Line,Length);
   (VOID)Unused;
   if(mReport){N=mReport[2];if(N<(REPORT_WORDS-8)/2){mReport[8+N*2]=Stage;mReport[9+N*2]=Value;mReport[2]=N+1;}mReport[3]=Stage;mReport[4]=Value;FlushReport();}
   DEBUG((DEBUG_WARN,"[WCNSS/0.03] stage=%u value=0x%08x\n",Stage,Value));

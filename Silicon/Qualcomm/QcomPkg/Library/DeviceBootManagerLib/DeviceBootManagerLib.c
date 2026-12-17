@@ -948,6 +948,8 @@ DeviceBootManagerBeforeConsole (
   UINT16      OnlyBootOption = 0xff10;
   EFI_STATUS  RestoreStatus;
 
+  WIN81_RAMLOG("[BDS] before console\r\n");
+
   MarkerStatus = gBS->LocateProtocol(&mWpEspReadyGuid, NULL, &ReadyMarker);
   Size = sizeof(BootChoice);
   ChoiceStatus = gRT->GetVariable(L"BootOrder", &gEfiGlobalVariableGuid,
@@ -1084,10 +1086,13 @@ DeviceBootManagerAfterConsole (
   TPM_PP_PROTOCOL  *TpmPp = NULL;
   EFI_STATUS       Status;
 
+  WIN81_RAMLOG("[BDS] preboot checks\r\n");
   MsPreBootChecks ();
 
+  WIN81_RAMLOG("[BDS] power check\r\n");
   PlatformPowerLevelCheck ();
 
+  WIN81_RAMLOG("[BDS] boot graphic\r\n");
   Status = DisplayBootGraphic (BG_SYSTEM_LOGO);
   if (EFI_ERROR (Status) != FALSE) {
     DEBUG ((DEBUG_ERROR, "%a Unabled to set graphics - %r\n", __FUNCTION__, Status));
@@ -1117,7 +1122,9 @@ DeviceBootManagerAfterConsole (
     if (!EFI_ERROR(ReadyStatus) && EspReady != NULL) {
       DEBUG ((DEBUG_ERROR,
         "[WP81 BDS] EndOfDxe AFTER BootOptionSupport initialization.\n"));
+      WIN81_RAMLOG("[BDS] EndOfDxe enter\r\n");
       EFI_STATUS EventStatus = EfiEventGroupSignal (&gEfiEndOfDxeEventGroupGuid);
+      WIN81_RAMLOG("[BDS] EndOfDxe returned %r\r\n", EventStatus);
       EFI_STATUS TrustStatus = WpInstallDonorTrust();
       DEBUG ((DEBUG_ERROR,
         "[WP81] EndOfDxe signal %r, exact-donor trust hook %r.\n",
