@@ -1,7 +1,7 @@
 // J250F inherited framebuffer adapter with optional GPU presentation.
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // HNBD is a development identifier. No Qualcomm or Microsoft ID is spoofed.
-DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 5)
+DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 6)
 {
     Scope (\_SB)
     {
@@ -24,6 +24,8 @@ DefinitionBlock ("", "SSDT", 2, "SAMSNG", "J25DISP", 5)
                 Memory32Fixed (ReadWrite, 0x01A01010, 0x0000000C)
                 // MDSS INTF1 timing and scan counters only. No pipe or CTL writes.
                 Memory32Fixed (ReadOnly, 0x01A6B800, 0x000000B4)
+                // DSI0 host command FIFO for the EA8061S; exclude PHY/PLL.
+                Memory32Fixed (ReadWrite, 0x01A94000, 0x00000200)
             })
             OperationRegion (DHRG, SystemMemory, 0xD800C000, 0x80)
             Field (DHRG, DWordAcc, NoLock, Preserve)
