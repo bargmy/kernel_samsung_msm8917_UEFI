@@ -1,5 +1,5 @@
 /*
- * BootShim for Samsung Galaxy J2 Pro 2018 (SM-J250F / j2y18lte)
+ * BootShim for Samsung Galaxy J2 Pro 2018, best fr (SM-J250F / j2y18lte)
  * Qualcomm MSM8917 (Snapdragon 425) - ARMv7-A / AArch32
  */
 
