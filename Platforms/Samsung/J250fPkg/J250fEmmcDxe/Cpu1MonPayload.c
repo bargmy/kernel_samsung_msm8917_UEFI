@@ -161,7 +161,7 @@ typedef struct {
 
 void cpu1_main(volatile CPU1_MAILBOX *mbox);
 int cpu1_service_sdcc_power(uint32_t counter_hz);
-void cpu1_sample_battery(uint32_t counter_hz);
+int cpu1_sample_battery(uint32_t counter_hz);
 void cpu1_trace_sdcc_commands(uint32_t tick, uint32_t counter_hz);
 
 __attribute__((section(".text.entry"), naked))
@@ -738,6 +738,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   uint32_t last_row_tick = 0;
   uint32_t last_btn_tick = 0;
   uint32_t last_battery_tick = 0;
+  uint32_t battery_interval = 0;
   uint32_t peripherals_ready = 0;
   uint32_t resetting = 0;
   volatile struct cpu_freq *freq = (volatile struct cpu_freq *)J250F_FREQ_REPORT;
@@ -752,6 +753,7 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   mmio_write(0xD8007008U, 0U);
   mmio_write(0xD800700CU, 0xFFFFFFFFU);
   mmio_write(0xD8007010U, 0U);
+  mmio_write(0xD800701CU, 0U);
 
   mbox->Magic = CPU1_MAILBOX_MAGIC;
   mbox->Version = 4;
@@ -770,6 +772,18 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
   spmi_ch = spmi_find_pon_channel();
 
   log_event(0x54494E49U /* "INIT" */, mbox->Mpidr, mbox->Cpsr, mbox->Sctlr, mmio_read(WDT0_EN));
+  /* The PM8917 Gen1 PON block latches the last reset independently of
+     DRAM. Capture on the new boot, without clearing any reason bits.
+     PON1: subtype, power-on, warm reset, power-off (little-endian). */
+  uint8_t subtype, reason[6];
+  if (spmi_pon_transfer(spmi_ch, 5, &subtype, 0) && subtype >= 1 && subtype <= 3) {
+    unsigned n = 0;
+    for (; n < 6; n++)
+      if (n != 1 && !spmi_pon_transfer(spmi_ch, 8 + n, &reason[n], 0)) break;
+    if (n == 6)
+      log_event(0x314E4F50U, subtype, reason[0], reason[2] | (reason[3] << 8),
+                reason[4] | (reason[5] << 8));
+  }
 
   for (;;) {
     uint32_t lo, hi;
@@ -842,7 +856,8 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
       }
     }
     if (kbase != 0U) peripherals_ready = 1;
-    if (!resetting && peripherals_ready && lo - last_btn_tick >= btn_ticks) {
+    if (!resetting && (peripherals_ready || mmio_read(0xD800701CU) == 0x4647544FU) &&
+        lo - last_btn_tick >= btn_ticks) {
       last_btn_tick = lo;
       /* J250fRuntimeBreadcrumb.h: magic JRB1, flags bit 1. The runtime
          reset service needs exclusive access to the PON observer. */
@@ -850,9 +865,10 @@ void cpu1_main(volatile CPU1_MAILBOX *mbox) {
                   (mmio_read(0xA7FFF004U) & 2U);
       if (!resetting) buttons_poll(spmi_ch, &btn_prev, &btn_seq);
     }
-    if (peripherals_ready && (last_battery_tick == 0U || lo - last_battery_tick >= counter_hz)) {
-      last_battery_tick = lo;
-      cpu1_sample_battery(counter_hz);
+    if (peripherals_ready && lo - last_battery_tick >= battery_interval) {
+      battery_interval = cpu1_sample_battery(counter_hz) ? counter_hz / 100U : counter_hz;
+      uint32_t unused;
+      __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(last_battery_tick), "=r"(unused));
     }
     dsb_sy();
 

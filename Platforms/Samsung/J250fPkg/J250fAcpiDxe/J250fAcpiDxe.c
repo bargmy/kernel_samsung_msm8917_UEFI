@@ -40,6 +40,17 @@
 #include <Library/IoLib.h>
 #include <Library/UefiLib.h>
 #include "J250fUsbHostAml.h"
+#include <Library/PrintLib.h>
+#include <J250fRamLog.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/J250fFrameBuffer.h>
+#include "J250fOtgFault.h"
+
+#define OTG_TRACE(...) do { \
+  CHAR8 Msg[160]; \
+  UINTN Len = AsciiSPrint (Msg, sizeof (Msg), "[OTG] " __VA_ARGS__); \
+  J250fRamLogWrite (Msg, Len); \
+} while (0)
 
 #define J250F_CPU1_USB_HANDOFF 0xD8001024U
 
@@ -47,6 +58,72 @@
 #define J250F_GPIO_CFG(p)    (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U)
 #define J250F_GPIO_IN_OUT(p) (J250F_TLMM_BASE + (UINTN)(p) * 0x1000U + 4U)
 #define J250F_USB_BASE       0x078DB000U
+
+STATIC UINT32 mOtgOff;
+STATIC CHAR8 mOtgPower[40] = "PMIC DATA UNAVAILABLE";
+STATIC BOOLEAN mBoostChanged;
+STATIC UINT8 mOriginalMode;
+STATIC BOOLEAN Sm5703ChgModifyReg(UINT8 Reg, UINT8 Mask, UINT8 Value, UINT8 *Readback);
+
+STATIC VOID OtgStop(CONST CHAR8 *Stage, CONST CHAR8 *Error, CONST CHAR8 *Detail, BOOLEAN Previous)
+{
+  UINT8 *Fb = (UINT8 *)(UINTN)J250F_PANEL_BASE;
+  volatile UINT32 *Request = (volatile UINT32 *)(UINTN)0xD800701CU;
+  BOOLEAN Armed = FALSE;
+  UINTN Held = 0;
+  if (mBoostChanged) {
+    UINT8 Readback = 0;
+    BOOLEAN Restored = Sm5703ChgModifyReg(0x0C, 7, mOriginalMode, &Readback);
+    OTG_TRACE ("restore mode=%u read=%02x\r\n", Restored, Readback);
+  }
+  OTG_TRACE ("REPORT %a %a %a %a\r\n", Stage, Error, Detail, mOtgPower);
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)J250F_RAMLOG_BASE, J250F_RAMLOG_HALF);
+  gBS->SetWatchdogTimer(0, 0, 0, NULL);
+  OtgRender(Fb, Previous, Stage, Error, Detail, mOtgPower);
+  WriteBackInvalidateDataCacheRange(Fb, 540 * 960 * 3);
+  *Request = 0x4647544FU;
+  WriteBackInvalidateDataCacheRange((VOID *)Request, sizeof(*Request));
+  for (;;) {
+    MicroSecondDelay(20000);
+    InvalidateDataCacheRange((VOID *)(UINTN)0xD8007004U, sizeof(UINT32));
+    UINT32 Keys = *(volatile UINT32 *)(UINTN)0xD8007004U;
+    UINT32 Mask = ((Keys & 0xFFFF0000U) == 0x4A320000U) ? Keys & 15 : 0;
+    /* Home and volume up are direct GPIOs even if the monitor is down. */
+    if (!(MmioRead32(J250F_GPIO_IN_OUT(127)) & 1)) Mask |= 1;
+    if (!(MmioRead32(J250F_GPIO_IN_OUT(128)) & 1)) Mask |= 4;
+    if (!Mask) {
+      Armed = TRUE;
+      Held = 0;
+    } else if (Armed && ++Held >= 2) {
+      *Request = 0;
+      WriteBackInvalidateDataCacheRange((VOID *)Request, sizeof(*Request));
+      MicroSecondDelay(50000);
+      gRT->ResetSystem(EfiResetCold, EFI_SUCCESS, 0, NULL);
+      Armed = FALSE;
+    }
+  }
+}
+
+STATIC VOID OtgCheckPrevious(VOID)
+{
+  volatile UINT32 *Log = (volatile UINT32 *)(UINTN)0xD8002000U;
+  CONST UINT32 *Prev = (CONST UINT32 *)(UINTN)(J250F_RAMLOG_BASE + J250F_RAMLOG_HALF);
+  InvalidateDataCacheRange((VOID *)Log, 128);
+  if (Log[0] == 0x43314C47U && Log[1] >= 2 && Log[11] == 0x314E4F50U) {
+    mOtgOff = Log[15];
+    AsciiSPrint(mOtgPower, sizeof(mOtgPower), "ON %02x WARM %04x OFF %04x",
+                Log[13], Log[14], mOtgOff);
+    OTG_TRACE ("PMIC %a\r\n", mOtgPower);
+  }
+  if (Prev[0] != J250F_RAMLOG_MAGIC || Prev[2] + 1U != *(volatile UINT32 *)(UINTN)(J250F_RAMLOG_BASE+8) ||
+      Prev[1] > J250F_RAMLOG_HALF - SIZE_4KB - J250F_RAMLOG_HDR) return;
+  CONST CHAR8 *Stage = OtgPrevious((CONST CHAR8 *)(Prev + 4), Prev[1], mOtgOff);
+  if (Stage) {
+    CHAR8 Detail[40];
+    AsciiSPrint(Detail, sizeof(Detail), "OTG BOOT %u  EXIT %u", Prev[2], Prev[3]);
+    OtgStop(Stage, OtgReason(mOtgOff) ? OtgReason(mOtgOff) : "CAUSE UNKNOWN", Detail, TRUE);
+  }
+}
 
 STATIC VOID
 GpioI2cSetLine (
@@ -259,6 +336,8 @@ J250fEnableUsbHostHardware (
   UINT8   Q3Val = 0, OtgCurVal = 0, Fled6Val = 0, CntlVal = 0;
   BOOLEAN MuicOk, CtrlRd, CtrlWr = FALSE;
   BOOLEAN Q3Ok, OtgCurOk, Fled6Ok, CntlOk;
+  BOOLEAN ResetDone = FALSE, PhyFunc, PhyOtg;
+  CHAR8 Detail[40];
 
   /* SM5703 MUIC (0x25 on GPIO16/17): COM_USB_AP (0x25: D+/D- to USB, Vbus to Charger) and close manual switch */
   MuicOk = GpioI2cWriteReg (16, 17, 0x25, 0x13, 0x25);
@@ -267,20 +346,45 @@ J250fEnableUsbHostHardware (
     CtrlVal = (UINT8)((RegVal | (1U << 4)) & ~(1U << 2));
     CtrlWr = GpioI2cWriteReg (16, 17, 0x25, 0x02, CtrlVal);
   }
+  if (!MuicOk || !CtrlRd || !CtrlWr) {
+    AsciiSPrint(Detail, sizeof(Detail), "ROUTE %u READ %u WRITE %u", MuicOk, CtrlRd, CtrlWr);
+    OtgStop("MUIC ROUTING", "I2C TRANSFER FAILED", Detail, FALSE);
+  }
 
   /* SM5703 Charger (0x49 on GPIO18/19): 1x boost Q3 limit, 900mA OTG limit, 5.0V boost, USB OTG mode */
   Q3Ok     = Sm5703ChgModifyReg (0x66, 0x80U, 0x80U, &Q3Val);
   OtgCurOk = Sm5703ChgModifyReg (0x60, 0x03U, 0x02U, &OtgCurVal);
   Fled6Ok  = Sm5703ChgModifyReg (0x19, 0x0FU, 0x0AU, &Fled6Val);
+  OTG_TRACE ("before boost route=%u/%u/%u q3=%u:%02x limit=%u:%02x voltage=%u:%02x\r\n",
+             MuicOk, CtrlRd, CtrlWr, Q3Ok, Q3Val, OtgCurOk, OtgCurVal, Fled6Ok, Fled6Val);
+  if (!Q3Ok || !OtgCurOk || !Fled6Ok || !(Q3Val & 0x80) ||
+      (OtgCurVal & 3) != 2 || (Fled6Val & 15) != 10) {
+    AsciiSPrint(Detail, sizeof(Detail), "Q3 %02x LIMIT %02x V %02x", Q3Val, OtgCurVal, Fled6Val);
+    OtgStop("SM5703 SETUP", "READBACK FAILED", Detail, FALSE);
+  }
+  if (!GpioI2cReadReg(18, 19, 0x49, 0x0C, &mOriginalMode) || mOriginalMode == 0xff)
+    OtgStop("5V BOOST ENABLE", "I2C READ FAILED", "SM5703 CNTL 0C", FALSE);
+  mOriginalMode &= 7;
+  mBoostChanged = mOriginalMode != 7;
   CntlOk   = Sm5703ChgModifyReg (0x0C, 0x07U, 0x07U, &CntlVal);
+  OTG_TRACE ("boost readback=%u:%02x before EHCI reset\r\n", CntlOk, CntlVal);
+  if (!CntlOk || (CntlVal & 7) != 7) {
+    AsciiSPrint(Detail, sizeof(Detail), "CNTL %02x EXPECT MODE 7", CntlVal);
+    OtgStop("5V BOOST ENABLE", "READBACK FAILED", Detail, FALSE);
+  }
 
   /* ChipIdea EHCI host init (0x078DB000) */
   MmioOr32 (J250F_USB_BASE + 0x140U, 2U);
   for (UINTN t = 0; t < 10000; t++) {
     if ((MmioRead32 (J250F_USB_BASE + 0x140U) & 2U) == 0U) {
+      ResetDone = TRUE;
       break;
     }
     MicroSecondDelay (10);
+  }
+  if (!ResetDone) {
+    AsciiSPrint(Detail, sizeof(Detail), "USBCMD %08x", MmioRead32(J250F_USB_BASE + 0x140U));
+    OtgStop("EHCI RESET", "TIMEOUT 100 MS", Detail, FALSE);
   }
   MmioWrite32 (J250F_USB_BASE + 0x090U, 0U);
   MmioWrite32 (J250F_USB_BASE + 0x098U, 8U);
@@ -289,8 +393,16 @@ J250fEnableUsbHostHardware (
     J250F_USB_BASE + 0x184U,
     (MmioRead32 (J250F_USB_BASE + 0x184U) & 0x3FFFFFFFU) | 0x80001000U
     );
-  UsbUlpiWrite (0x04U, 0x45U);
-  UsbUlpiWrite (0x0AU, 0x66U);
+  OTG_TRACE ("EHCI reset complete=%u before PHY\r\n", ResetDone);
+  PhyFunc = UsbUlpiWrite (0x04U, 0x45U);
+  PhyOtg = UsbUlpiWrite (0x0AU, 0x66U);
+  if (!PhyFunc || !PhyOtg || (MmioRead32(J250F_USB_BASE + 0x1A8U) & 3) != 3) {
+    AsciiSPrint(Detail, sizeof(Detail), "FUNC %u OTG %u MODE %02x", PhyFunc, PhyOtg,
+                MmioRead32(J250F_USB_BASE + 0x1A8U));
+    OtgStop("USB PHY SETUP", !PhyFunc || !PhyOtg ? "ULPI TIMEOUT" : "HOST MODE FAILED", Detail, FALSE);
+  }
+  OTG_TRACE ("PHY=%u/%u mode=%x port=%x\r\n", PhyFunc, PhyOtg,
+             MmioRead32 (J250F_USB_BASE + 0x1A8U), MmioRead32 (J250F_USB_BASE + 0x184U));
 
   DEBUG ((
     DEBUG_WARN,
@@ -572,10 +684,19 @@ EFI_STATUS EFIAPI J250fAcpiEntry(
 #if defined(J250F_USB_HOST) && J250F_USB_HOST
   {
     UINT8 DevT1 = 0;
-    GpioI2cReadReg (16, 17, 0x25, 0x0A, &DevT1);
+    OtgCheckPrevious();
+    BOOLEAN Detected = GpioI2cReadReg (16, 17, 0x25, 0x0A, &DevT1);
+    OTG_TRACE ("MUIC read=%u DEVT1=%02x\r\n", Detected, DevT1);
     if ((DevT1 & 0x80U) != 0U) {
+      OTG_TRACE ("HOST START\r\n");
       J250fEnableUsbHostHardware();
       Status = Acpi->InstallAcpiTable(Acpi, (VOID *)mUsbHostSsdt, sizeof(mUsbHostSsdt), &Key);
+      OTG_TRACE ("EHCI SSDT=%r\r\n", Status);
+      if (EFI_ERROR(Status)) {
+        CHAR8 Detail[40];
+        AsciiSPrint(Detail, sizeof(Detail), "EFI STATUS %08x", (UINT32)Status);
+        OtgStop("ACPI USB TABLE", "INSTALL FAILED", Detail, FALSE);
+      }
       DEBUG((DEBUG_WARN, "[ACPI] USB host SSDT install (DEVT1=0x%02x): %r\n", DevT1, Status));
     } else {
       *(volatile UINT32 *)(UINTN)J250F_CPU1_USB_HANDOFF = 1U;

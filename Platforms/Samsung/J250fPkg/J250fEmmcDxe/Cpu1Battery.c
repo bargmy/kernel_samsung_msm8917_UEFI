@@ -104,8 +104,8 @@ static int read_byte(const BUS *bus, int ack, uint32_t *result)
     return ok;
 }
 
-static int read_register(const BUS *bus, unsigned address, unsigned reg,
-                         int word, uint32_t *result)
+static int transfer(const BUS *bus, unsigned address, unsigned reg,
+                    int word, uint32_t *result)
 {
     uint32_t sda = bus->Sda[0], scl = bus->Scl[0];
     uint32_t sda_out = bus->Sda[1] & 2U, scl_out = bus->Scl[1] & 2U;
@@ -113,28 +113,43 @@ static int read_register(const BUS *bus, unsigned address, unsigned reg,
     bus->Scl[0] = (scl & ~0x3FFU) | 3U;
     uint32_t first = 0, second = 0;
     int ok = start(bus) && write_byte(bus, address << 1) &&
-             write_byte(bus, reg) && start(bus) &&
-             write_byte(bus, (address << 1) | 1U) &&
-             read_byte(bus, word, &first) &&
-             (!word || read_byte(bus, 0, &second));
+             write_byte(bus, reg);
+    if (word < 0)
+        ok = ok && write_byte(bus, *result & 255) && write_byte(bus, *result >> 8);
+    else
+        ok = ok && start(bus) && write_byte(bus, (address << 1) | 1U) &&
+             read_byte(bus, word, &first) && (!word || read_byte(bus, 0, &second));
 
     line(bus->Scl, 0);
     line(bus->Sda, 0);
     wait(bus);
-    clock_high(bus);
+    ok = clock_high(bus) && ok;
     line(bus->Sda, 1);
     wait(bus);
     bus->Sda[1] = sda_out;
     bus->Scl[1] = scl_out;
     bus->Sda[0] = sda;
     bus->Scl[0] = scl;
-    if (ok)
+    if (ok && word >= 0)
         *result = first | (second << 8);
     return ok;
 }
 
-void cpu1_sample_battery(uint32_t frequency)
+static int fg_read(const BUS *bus, unsigned reg, uint32_t *v)
 {
+    return transfer(bus, 0x71, reg, 1, v);
+}
+
+static int fg_write(const BUS *bus, unsigned reg, uint32_t v)
+{
+    return transfer(bus, 0x71, reg, -1, &v);
+}
+
+#include "Sm5703Gauge.h"
+
+int cpu1_sample_battery(uint32_t frequency)
+{
+    static Gauge fg;
     volatile uint32_t *state_reg = (volatile uint32_t *)(uintptr_t)BATTERY_STATE;
     volatile uint32_t *rate_reg = (volatile uint32_t *)(uintptr_t)BATTERY_RATE;
     volatile uint32_t *sequence = (volatile uint32_t *)(uintptr_t)BATTERY_SEQ;
@@ -143,8 +158,9 @@ void cpu1_sample_battery(uint32_t frequency)
     BUS charger = {gpio(18), gpio(19), delay};
     uint32_t soc, voltage, current, vbus, mode;
     uint32_t state = 0, rate = UINT32_MAX;
-    if (read_register(&charger, 0x49, 0x6B, 0, &vbus) &&
-        read_register(&charger, 0x49, 0x0C, 0, &mode) &&
+    if (fg.step) return gauge_service(&fg, &gauge, 0);
+    if (transfer(&charger, 0x49, 0x6B, 0, &vbus) &&
+        transfer(&charger, 0x49, 0x0C, 0, &mode) &&
         vbus != 0xFF && mode != 0xFF) {
         state |= AC_VALID;
         /* In boost mode the phone itself is driving VBUS. */
@@ -152,15 +168,15 @@ void cpu1_sample_battery(uint32_t frequency)
             state |= AC_ONLINE;
     }
 
-    if (read_register(&gauge, 0x71, 0x05, 1, &soc) &&
-        read_register(&gauge, 0x71, 0x07, 1, &voltage)) {
+    if (fg_read(&gauge, 0x05, &soc) &&
+        fg_read(&gauge, 0x07, &voltage)) {
         uint32_t permille = soc * 10U >> 8;
         uint32_t millivolts = ((voltage & 0x7FFU) * 1000U) >> 8;
         if (permille <= 1100U && millivolts >= 2500U && millivolts <= 4700U) {
             if (permille > 1000U)
                 permille = 1000U;
             state |= BATTERY_VALID | (millivolts << 10) | permille;
-            if (read_register(&gauge, 0x71, 0x08, 1, &current) && current != 0xFFFFU) {
+            if (fg_read(&gauge, 0x08, &current) && current != 0xFFFFU) {
                 uint32_t milliamps = ((current & 0x7FFU) * 1000U) >> 8;
                 if (milliamps != 0) {
                     if (current & 0x8000U) {
@@ -181,4 +197,9 @@ void cpu1_sample_battery(uint32_t frequency)
     *state_reg = state;
     __asm__ volatile("dsb sy" ::: "memory");
     *sequence = next;
+    int busy = gauge_service(&fg, &gauge, (state & (2U << 23)) && rate > 120);
+    volatile uint32_t *diag = (volatile uint32_t *)0xD8007014U;
+    diag[0] = fg.control << 16 | fg.status;
+    diag[1] = (fg.failures << 24) | (fg.step << 16) | ((state & BATTERY_VALID) ? soc : 0xffff);
+    return busy;
 }

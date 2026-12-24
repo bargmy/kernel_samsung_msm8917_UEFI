@@ -17,6 +17,7 @@
 [Packages]
   ArmPkg/ArmPkg.dec
   MdePkg/MdePkg.dec
+  QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
   ArmSmcLib
@@ -25,8 +26,10 @@
   CacheMaintenanceLib
   DebugLib
   IoLib
+  PrintLib
   TimerLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   UefiLib
 
