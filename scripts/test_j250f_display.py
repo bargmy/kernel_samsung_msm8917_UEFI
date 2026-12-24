@@ -36,6 +36,7 @@ def expected_display_resources():
     resources = [struct.pack("<BHBII", 0x86, 9, 1, base, size) for base, size in ranges]
     resources.append(struct.pack("<BHBII", 0x86, 9, 1, 0x01A01010, 0xC))
     resources.append(struct.pack("<BHBII", 0x86, 9, 0, 0x01A6B800, 0xB4))
+    resources.append(struct.pack("<BHBII", 0x86, 9, 1, 0x01A94000, 0x200))
     # Extended MDSS interrupt after GPU registers, consumer, level, active high, exclusive.
     resources.insert(4, struct.pack("<BHBBI", 0x89, 6, 1, 1, 104))
     return b"".join(resources) + b"\x79\x00"
